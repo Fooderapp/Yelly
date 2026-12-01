@@ -6,7 +6,8 @@
  *      client could forge and turns away routes that have no tenant yet.
  *   2. `needsTenantSession()` keeps upstream's visitor-facing endpoints
  *      behind the session check.
- *   3. `attachTenantForAuthRoutes()` for member management under /ycode/api/auth/.
+ *   3. `applySessionTenancy()` for member management under /ycode/api/auth/
+ *      and for signed-in users without a workspace.
  *   4. `attachTenant()` once the session user is known: copies the user's
  *      tenant into the `x-tenant-id` request header, or refuses the request.
  */
@@ -45,8 +46,12 @@ function json(status: number, error: string) {
   return NextResponse.json({ error }, { status });
 }
 
+/** Yelly's own pages outside the builder. */
+const YELLY_PAGES = ['/platform', '/no-workspace'];
+
 function isSitePage(pathname: string): boolean {
   return !pathname.startsWith('/ycode')
+    && !YELLY_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`))
     && !pathname.startsWith('/_next')
     && !pathname.startsWith('/api')
     && !pathname.startsWith('/a/'); // asset proxy, used by the builder canvas
@@ -101,19 +106,10 @@ export function attachTenant(request: NextRequest, user: { app_metadata?: Record
   return null;
 }
 
-/**
- * Upstream skips the session check for everything under /ycode/api/auth/
- * (sign-in callbacks need that), but member management lives there too.
- * When a user is signed in, give those requests the user's tenant, so the
- * member list, invites and role changes only ever touch that tenant.
- */
-export async function attachTenantForAuthRoutes(request: NextRequest): Promise<void> {
-  if (!request.nextUrl.pathname.startsWith('/ycode/api/auth/')) return;
-  if (!request.cookies.getAll().some((c) => c.name.startsWith('sb-'))) return;
-
+async function getSessionUser(request: NextRequest) {
+  if (!request.cookies.getAll().some((c) => c.name.startsWith('sb-'))) return null;
   const config = await getSupabaseConfig();
-  if (!config) return;
-
+  if (!config) return null;
   const supabase = createServerClient(config.projectUrl, config.anonKey, {
     cookies: {
       getAll: () => request.cookies.getAll(),
@@ -122,6 +118,52 @@ export async function attachTenantForAuthRoutes(request: NextRequest): Promise<v
     },
   });
   const { data: { user } } = await supabase.auth.getUser();
+  return user;
+}
+
+/** Builder pages that work without a workspace. */
+const NO_WORKSPACE_OK = ['/ycode/welcome', '/ycode/accept-invite', '/ycode/oauth', '/ycode/devtools'];
+
+function isBuilderPage(request: NextRequest): boolean {
+  const { pathname } = request.nextUrl;
+  return request.method === 'GET'
+    && (pathname === '/ycode' || pathname.startsWith('/ycode/'))
+    && !pathname.startsWith('/ycode/api/')
+    && !NO_WORKSPACE_OK.some((p) => pathname.startsWith(p))
+    && request.headers.get('accept')?.includes('text/html') === true;
+}
+
+/**
+ * Session-dependent tenancy steps, run once per request after
+ * `prepareTenancy()`:
+ *
+ * - Member management lives under /ycode/api/auth/, which upstream exempts
+ *   from the session check (sign-in callbacks need that). A signed-in user's
+ *   tenant is attached there, so the member list, invites and role changes
+ *   only ever touch that tenant.
+ * - A signed-in user without a workspace who opens the builder is sent to
+ *   the platform console (operators) or a short explanation (everyone else)
+ *   instead of an editor whose every request would be refused.
+ */
+export async function applySessionTenancy(
+  request: NextRequest,
+  isPlatformAdmin: (email: string | undefined) => boolean,
+): Promise<NextResponse | null> {
+  const isAuthRoute = request.nextUrl.pathname.startsWith('/ycode/api/auth/');
+  if (!isAuthRoute && !isBuilderPage(request)) return null;
+
+  const user = await getSessionUser(request);
+  if (!user) return null;
   const tenantId = tenantIdOfUser(user);
-  if (tenantId) request.headers.set(TENANT_HEADER, tenantId);
+
+  if (isAuthRoute) {
+    if (tenantId) request.headers.set(TENANT_HEADER, tenantId);
+    return null;
+  }
+
+  if (!tenantId) {
+    const target = isPlatformAdmin(user.email) ? '/platform' : '/no-workspace';
+    return NextResponse.redirect(new URL(target, request.url));
+  }
+  return null;
 }

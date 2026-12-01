@@ -3,24 +3,26 @@ import { NextRequest } from 'next/server';
 import { noCache } from '@/lib/api-response';
 import {
   createTenant,
-  isPlatformAuthorized,
   listTenants,
   PlatformError,
   setTenantStatus,
+  updateTenant,
 } from '@/tenancy/platform';
+import { authorizePlatformRequest } from '@/tenancy/platform-auth';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * Yelly tenant management for the platform operator.
+ * Signed in as a YELLY_PLATFORM_ADMINS user, or
  * Authorization: Bearer <YELLY_PLATFORM_SECRET>
  *
  * GET   → list tenants
- * POST  { slug, name, ownerEmail, redirectTo? } → create a tenant + invite its owner
- * PATCH { id, status: 'active' | 'suspended' }  → suspend or reactivate
+ * POST  { slug, name, ownerEmail, siteUrl?, redirectTo? } → create a tenant + invite its owner
+ * PATCH { id, status?, name?, siteUrl? } → suspend/reactivate, rename, change site address
  */
 async function handle(request: NextRequest, run: () => Promise<unknown>) {
-  if (!isPlatformAuthorized(request.headers.get('authorization'))) {
+  if (!(await authorizePlatformRequest(request.headers.get('authorization')))) {
     return noCache({ error: 'Not authorized' }, 401);
   }
   try {
@@ -37,13 +39,18 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  return handle(request, async () => createTenant(await request.json()));
+  return handle(request, async () => {
+    const body = await request.json();
+    return createTenant({ ...body, redirectTo: body.redirectTo ?? `${request.nextUrl.origin}/ycode/accept-invite` });
+  });
 }
 
 export async function PATCH(request: NextRequest) {
   return handle(request, async () => {
-    const { id, status } = await request.json();
-    await setTenantStatus(id, status);
-    return { id, status };
+    const { id, status, name, siteUrl } = await request.json();
+    if (typeof id !== 'string') throw new PlatformError('id is required');
+    if (status !== undefined) await setTenantStatus(id, status);
+    if (name !== undefined || siteUrl !== undefined) await updateTenant(id, { name, siteUrl });
+    return { id };
   });
 }

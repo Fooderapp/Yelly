@@ -4,7 +4,8 @@ import type { NextRequest } from 'next/server';
 import { applySecurityHeaders } from '@/lib/security-headers-server';
 import { getSupabaseConfig } from '@/lib/supabase-server';
 import { prefetchYcodePublishedAt } from '@/lib/ycode-html-comment';
-import { attachTenant, attachTenantForAuthRoutes, needsTenantSession, prepareTenancy } from '@/tenancy/proxy-tenancy';
+import { applySessionTenancy, attachTenant, needsTenantSession, prepareTenancy } from '@/tenancy/proxy-tenancy';
+import { isPlatformAdminEmail } from '@/tenancy/platform-admins';
 
 /**
  * Public API routes that skip authentication.
@@ -138,7 +139,8 @@ export async function proxy(request: NextRequest) {
 
   const closed = prepareTenancy(request);
   if (closed) return closed;
-  await attachTenantForAuthRoutes(request);
+  const redirected = await applySessionTenancy(request, isPlatformAdminEmail);
+  if (redirected) return redirected;
 
   // MCP endpoints use their own token-based authentication — skip session auth.
   // Cloud overlay proxies MUST also exempt these paths to avoid login redirects.

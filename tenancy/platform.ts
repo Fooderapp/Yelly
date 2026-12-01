@@ -1,8 +1,9 @@
 /**
  * Platform (operator) operations: creating, listing and suspending tenants.
  *
- * Reached through /ycode/api/platform/*, which is protected by the
- * YELLY_PLATFORM_SECRET bearer token, not by a user session.
+ * Reached through /ycode/api/platform/* and the /platform page. Allowed
+ * for a signed-in user whose email is in YELLY_PLATFORM_ADMINS, or with the
+ * YELLY_PLATFORM_SECRET bearer token (scripts, curl).
  */
 
 import { timingSafeEqual } from 'crypto';
@@ -17,7 +18,12 @@ export interface Tenant {
   name: string;
   status: 'active' | 'suspended';
   created_at: string;
+  settings: { site_url?: string };
+  /** Emails of the tenant's owners (filled by listTenants). */
+  owners?: string[];
 }
+
+const TENANT_COLUMNS = 'id, slug, name, status, created_at, settings';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -37,6 +43,21 @@ export function isPlatformAuthorized(authorization: string | null): boolean {
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
+/** A site address like "example.hu" or "https://www.example.hu", normalised. */
+export function normalizeSiteUrl(value: string | undefined | null): string | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  let url: URL;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    throw new PlatformError('siteUrl is not a valid address');
+  }
+  if (!url.hostname.includes('.')) throw new PlatformError('siteUrl is not a valid address');
+  return `${url.protocol}//${url.host}`;
+}
+
 async function admin() {
   const client = await getPlatformSupabaseAdmin();
   if (!client) throw new PlatformError('Supabase is not configured', 503);
@@ -44,13 +65,23 @@ async function admin() {
 }
 
 export async function listTenants(): Promise<Tenant[]> {
-  const { data, error } = await (await admin())
+  const client = await admin();
+  const { data, error } = await client
     .from('tenants')
-    .select('id, slug, name, status, created_at')
+    .select(TENANT_COLUMNS)
     .neq('slug', 'template')
     .order('created_at', { ascending: true });
   if (error) throw new PlatformError(error.message, 500);
-  return data as Tenant[];
+
+  const { data: list } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  const owners = new Map<string, string[]>();
+  for (const user of list?.users ?? []) {
+    const tid = tenantIdOfUser(user);
+    if (tid && user.app_metadata?.role === 'owner' && user.email) {
+      owners.set(tid, [...(owners.get(tid) ?? []), user.email]);
+    }
+  }
+  return (data as Tenant[]).map((t) => ({ ...t, owners: owners.get(t.id) ?? [] }));
 }
 
 export async function setTenantStatus(id: string, status: Tenant['status']): Promise<void> {
@@ -72,6 +103,7 @@ export async function createTenant(input: {
   slug: string;
   name: string;
   ownerEmail: string;
+  siteUrl?: string;
   redirectTo?: string;
 }): Promise<{ tenant: Tenant; invited: boolean }> {
   const slug = input.slug?.trim().toLowerCase();
@@ -82,6 +114,7 @@ export async function createTenant(input: {
   }
   if (!name) throw new PlatformError('name is required');
   if (!email || !EMAIL_RE.test(email)) throw new PlatformError('ownerEmail is invalid');
+  const siteUrl = normalizeSiteUrl(input.siteUrl);
 
   const client = await admin();
 
@@ -100,6 +133,10 @@ export async function createTenant(input: {
   if (createError) {
     const taken = createError.code === '23505';
     throw new PlatformError(taken ? 'This slug is taken' : createError.message, taken ? 409 : 500);
+  }
+
+  if (siteUrl) {
+    await client.from('tenants').update({ settings: { site_url: siteUrl } }).eq('id', tenantId);
   }
 
   let userId = existing?.id;
@@ -124,7 +161,7 @@ export async function createTenant(input: {
 
   const { data: tenant, error: readError } = await client
     .from('tenants')
-    .select('id, slug, name, status, created_at')
+    .select(TENANT_COLUMNS)
     .eq('id', tenantId)
     .single();
   if (readError) throw new PlatformError(readError.message, 500);
@@ -143,4 +180,27 @@ export async function applyTenancy(): Promise<{ tables: number }> {
   });
   if (error) throw new PlatformError(error.message, 500);
   return { tables: data as number };
+}
+
+/** Change a tenant's name or site address. */
+export async function updateTenant(id: string, input: { name?: string; siteUrl?: string | null }): Promise<void> {
+  const client = await admin();
+  const { data: current, error: readError } = await client
+    .from('tenants').select('settings').eq('id', id).neq('slug', 'template').single();
+  if (readError || !current) throw new PlatformError('Tenant not found', 404);
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.name !== undefined) {
+    if (!input.name.trim()) throw new PlatformError('name is required');
+    patch.name = input.name.trim();
+  }
+  if (input.siteUrl !== undefined) {
+    const settings = { ...(current.settings ?? {}) } as Record<string, unknown>;
+    const siteUrl = normalizeSiteUrl(input.siteUrl);
+    if (siteUrl) settings.site_url = siteUrl;
+    else delete settings.site_url;
+    patch.settings = settings;
+  }
+  const { error } = await client.from('tenants').update(patch).eq('id', id);
+  if (error) throw new PlatformError(error.message, 500);
 }

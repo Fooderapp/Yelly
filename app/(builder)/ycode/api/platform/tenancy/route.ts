@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 
 import { noCache } from '@/lib/api-response';
-import { applyTenancy, isPlatformAuthorized, PlatformError } from '@/tenancy/platform';
+import { applyTenancy, PlatformError } from '@/tenancy/platform';
+import { authorizePlatformRequest } from '@/tenancy/platform-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic';
  * Ycode release and running its migrations (POST /ycode/api/setup/migrate).
  */
 export async function POST(request: NextRequest) {
-  if (!isPlatformAuthorized(request.headers.get('authorization'))) {
+  if (!(await authorizePlatformRequest(request.headers.get('authorization')))) {
     return noCache({ error: 'Not authorized' }, 401);
   }
   try {

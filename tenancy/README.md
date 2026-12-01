@@ -32,9 +32,14 @@ customer's own hosting through the static export.
 
 1. Create the Supabase project and connect it through Ycode's setup wizard as
    usual. The wizard runs all migrations, including the tenancy one.
-2. In Vercel, add the environment variable `YELLY_PLATFORM_SECRET`: a random
-   string of at least 32 characters (for example `openssl rand -hex 32`).
-3. Create the first customer (tenant) and invite its owner:
+2. In Vercel, add the environment variables:
+   - `YELLY_PLATFORM_ADMINS`: your email address (comma-separated for more).
+     These accounts can open the platform console at `/platform`.
+   - `YELLY_PLATFORM_SECRET` (optional): a random string of at least 32
+     characters (`openssl rand -hex 32`) for scripts and curl.
+3. Sign in, open `/platform` (a signed-in admin without a workspace is sent
+   there automatically) and create your own workspace with your own email,
+   then your customers' workspaces. The same works with curl:
 
    ```bash
    curl -X POST https://<your-app>/ycode/api/platform/tenants \

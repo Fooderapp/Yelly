@@ -243,3 +243,30 @@ describe('build-time client', () => {
     assert.equal(one.data, null);
   });
 });
+
+describe('platform console helpers', () => {
+  it('recognises platform admins from YELLY_PLATFORM_ADMINS', async () => {
+    const { isPlatformAdminEmail } = await import('./platform-admins');
+    const before = process.env.YELLY_PLATFORM_ADMINS;
+    process.env.YELLY_PLATFORM_ADMINS = ' Berci@Example.hu , other@x.hu';
+    assert.equal(isPlatformAdminEmail('berci@example.hu'), true);
+    assert.equal(isPlatformAdminEmail('nobody@x.hu'), false);
+    assert.equal(isPlatformAdminEmail(undefined), false);
+    process.env.YELLY_PLATFORM_ADMINS = '';
+    assert.equal(isPlatformAdminEmail('berci@example.hu'), false);
+    process.env.YELLY_PLATFORM_ADMINS = before;
+  });
+
+  it('normalises site addresses', async () => {
+    const { normalizeSiteUrl } = await import('./platform');
+    assert.equal(normalizeSiteUrl('expresszfoldmunka.hu'), 'https://expresszfoldmunka.hu');
+    assert.equal(normalizeSiteUrl('http://www.example.hu/akarmi'), 'http://www.example.hu');
+    assert.equal(normalizeSiteUrl(''), undefined);
+    assert.throws(() => normalizeSiteUrl('nem egy cím'));
+  });
+
+  it('lets the platform pages through', async () => {
+    assert.equal(prepareTenancy(new NextRequest(new URL('/platform', 'https://app.yelly.hu'))), null);
+    assert.equal(prepareTenancy(new NextRequest(new URL('/no-workspace', 'https://app.yelly.hu'))), null);
+  });
+});
