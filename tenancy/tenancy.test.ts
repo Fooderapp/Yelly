@@ -180,9 +180,15 @@ describe('proxy hooks', () => {
   });
 
   it('closes whole-database and tenant-less routes', () => {
-    for (const path of ['/ycode/api/project/import', '/ycode/api/devtools/reset-db', '/api/templates/1/apply', '/ycode/api/v1/pages', '/ycode/mcp/abc']) {
+    for (const path of ['/ycode/api/project/import', '/ycode/api/devtools/reset-db', '/ycode/api/v1/pages', '/ycode/mcp/abc']) {
       assert.equal(prepareTenancy(req(path, { method: 'POST' }))?.status, 404, path);
     }
+  });
+
+  it('keeps the template list open but closes template apply', () => {
+    assert.equal(prepareTenancy(req('/api/templates')), null);
+    assert.equal(prepareTenancy(req('/api/templates/abc/apply', { method: 'POST' }))?.status, 403);
+    assert.equal(prepareTenancy(req('/api/templates/export-and-upload', { method: 'POST' }))?.status, 403);
   });
 
   it('sends site pages to the builder', () => {

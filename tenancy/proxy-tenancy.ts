@@ -35,7 +35,6 @@ const CLOSED_PREFIXES = [
   // Whole-database operations: they TRUNCATE every table, i.e. every tenant.
   '/ycode/api/project/', // .ycode project import/export
   '/ycode/api/devtools/', // reset-db, run-migrations
-  '/api/templates', // template apply (built on Ycode's template service)
 ];
 
 const CLOSED_EXACT_PUBLIC = [
@@ -62,6 +61,12 @@ export function prepareTenancy(request: NextRequest): NextResponse | null {
 
   if (CLOSED_PREFIXES.some((p) => pathname.startsWith(p)) || CLOSED_EXACT_PUBLIC.includes(pathname)) {
     return json(404, 'Not available');
+  }
+
+  // Template apply TRUNCATEs every content table (all tenants), so only the
+  // read-only gallery list stays open; "Start from scratch" works as usual.
+  if (pathname.startsWith('/api/templates') && !(pathname === '/api/templates' && request.method === 'GET')) {
+    return json(403, 'Templates are not available yet. Choose "Start from scratch" instead.');
   }
 
   // The central app has no public site of its own.
