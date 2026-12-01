@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { NextRequest } from 'next/server';
+
+import { isPlatformAuthorized } from './platform';
+import { prepareTenancy, attachTenant, needsTenantSession } from './proxy-tenancy';
+import { scopeAuthAdmin, scopeStorage, stripTenantPath, tenantPath } from './scope-client';
+import { isTenantId, TEMPLATE_TENANT_ID, tenantIdOfUser } from './tenant-id';
+
+const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+const B = 'bbbbbbbb-0000-4000-8000-000000000002';
+
+describe('tenant ids', () => {
+  it('accepts uuids, refuses the template tenant and junk', () => {
+    assert.equal(isTenantId(A), true);
+    assert.equal(isTenantId(TEMPLATE_TENANT_ID), false);
+    assert.equal(isTenantId("x' or 1=1"), false);
+    assert.equal(isTenantId(undefined), false);
+  });
+
+  it('reads the tenant from app_metadata only', () => {
+    assert.equal(tenantIdOfUser({ app_metadata: { tenant_id: A } }), A);
+    assert.equal(tenantIdOfUser({ app_metadata: {} }), null);
+    assert.equal(tenantIdOfUser(null), null);
+  });
+});
+
+describe('storage scoping', () => {
+  it('prefixes paths and refuses path traversal', () => {
+    assert.equal(tenantPath(A, 'website/a.png'), `${A}/website/a.png`);
+    assert.equal(tenantPath(A, '/website/a.png'), `${A}/website/a.png`);
+    assert.throws(() => tenantPath(A, `../${B}/website/a.png`));
+    assert.equal(stripTenantPath(A, `${A}/website/a.png`), 'website/a.png');
+  });
+
+  function fakeClient() {
+    const calls: Array<[string, unknown[]]> = [];
+    const fileApi = {
+      upload: async (...args: unknown[]) => {
+        calls.push(['upload', args]);
+        return { data: { path: args[0], fullPath: `assets/${args[0]}` }, error: null };
+      },
+      getPublicUrl: (...args: unknown[]) => {
+        calls.push(['getPublicUrl', args]);
+        return { data: { publicUrl: `https://cdn/assets/${args[0]}` } };
+      },
+      remove: async (...args: unknown[]) => {
+        calls.push(['remove', args]);
+        return { data: (args[0] as string[]).map((name) => ({ name })), error: null };
+      },
+      list: async (...args: unknown[]) => {
+        calls.push(['list', args]);
+        return { data: [], error: null };
+      },
+      move: async (...args: unknown[]) => {
+        calls.push(['move', args]);
+        return { data: { message: 'ok' }, error: null };
+      },
+      purgeCache: async () => ({}),
+    };
+    const storage = { from: () => fileApi, createBucket: async () => ({}), url: 'https://x' };
+    return { client: { storage } as never, calls };
+  }
+
+  it('puts every object under the tenant folder and returns unprefixed paths', async () => {
+    const { client, calls } = fakeClient();
+    scopeStorage(client, A);
+    const api = (client as { storage: { from(b: string): Record<string, (...a: unknown[]) => unknown> } }).storage.from('assets');
+
+    const up = (await api.upload('website/a.png', 'bytes')) as { data: { path: string } };
+    assert.equal(calls[0][1][0], `${A}/website/a.png`);
+    assert.equal(up.data.path, 'website/a.png');
+
+    const url = api.getPublicUrl('website/a.png') as { data: { publicUrl: string } };
+    assert.equal(url.data.publicUrl, `https://cdn/assets/${A}/website/a.png`);
+
+    const removed = (await api.remove(['website/a.png', 'fonts/b.woff'])) as { data: Array<{ name: string }> };
+    assert.deepEqual(calls[2][1][0], [`${A}/website/a.png`, `${A}/fonts/b.woff`]);
+    assert.deepEqual(removed.data.map((r) => r.name), ['website/a.png', 'fonts/b.woff']);
+
+    await api.list();
+    assert.equal(calls[3][1][0], A);
+
+    await api.move('x/1.png', 'x/2.png');
+    assert.deepEqual(calls[4][1].slice(0, 2), [`${A}/x/1.png`, `${A}/x/2.png`]);
+  });
+
+  it('closes unknown file methods and bucket management', () => {
+    const { client } = fakeClient();
+    scopeStorage(client, A);
+    const storage = (client as { storage: Record<string, unknown> & { from(b: string): Record<string, () => unknown> } }).storage;
+    assert.throws(() => storage.from('assets').purgeCache());
+    assert.throws(() => (storage.createBucket as () => unknown)());
+    assert.equal(storage.url, 'https://x');
+  });
+});
+
+describe('auth admin scoping', () => {
+  function fakeAuth() {
+    const users = new Map<string, { id: string; email: string; app_metadata: Record<string, unknown> }>([
+      ['u-a', { id: 'u-a', email: 'a@x.hu', app_metadata: { tenant_id: A, role: 'owner' } }],
+      ['u-b', { id: 'u-b', email: 'b@x.hu', app_metadata: { tenant_id: B, role: 'owner' } }],
+    ]);
+    const updates: Array<[string, Record<string, unknown>]> = [];
+    const deleted: string[] = [];
+    const admin = {
+      listUsers: async () => ({ data: { users: [...users.values()], aud: 'authenticated' }, error: null }),
+      getUserById: async (id: string) => ({ data: { user: users.get(id) ?? null }, error: null }),
+      updateUserById: async (id: string, attrs: Record<string, unknown>) => {
+        updates.push([id, attrs]);
+        const u = users.get(id)!;
+        if (attrs.app_metadata) u.app_metadata = attrs.app_metadata as Record<string, unknown>;
+        return { data: { user: u }, error: null };
+      },
+      deleteUser: async (id: string) => {
+        deleted.push(id);
+        return { data: { user: null }, error: null };
+      },
+      inviteUserByEmail: async (email: string) => {
+        const u = { id: 'u-new', email, app_metadata: {} };
+        users.set(u.id, u);
+        return { data: { user: u }, error: null };
+      },
+      generateLink: async () => ({}),
+      mfa: { deleteFactor: async () => ({}) },
+    };
+    const client = { auth: { admin } } as never;
+    scopeAuthAdmin(client, A);
+    const scoped = (client as { auth: { admin: Record<string, any> } }).auth.admin;
+    return { admin: scoped, updates, deleted, users };
+  }
+
+  it('lists only the tenant’s users', async () => {
+    const { admin } = fakeAuth();
+    const res = await admin.listUsers();
+    assert.deepEqual(res.data.users.map((u: { id: string }) => u.id), ['u-a']);
+  });
+
+  it('refuses to read, change or delete users of another tenant', async () => {
+    const { admin, updates, deleted } = fakeAuth();
+    const read = await admin.getUserById('u-b');
+    assert.ok(read.error);
+    const upd = await admin.updateUserById('u-b', { app_metadata: { role: 'editor' } });
+    assert.ok(upd.error);
+    const del = await admin.deleteUser('u-b');
+    assert.ok(del.error);
+    assert.equal(updates.length, 0);
+    assert.equal(deleted.length, 0);
+  });
+
+  it('keeps the tenant when a role changes, so it cannot be moved out', async () => {
+    const { admin, users } = fakeAuth();
+    await admin.updateUserById('u-a', { app_metadata: { role: 'editor', tenant_id: B } });
+    assert.deepEqual(users.get('u-a')!.app_metadata, { role: 'editor', tenant_id: A });
+  });
+
+  it('puts invited users into the tenant', async () => {
+    const { admin, users } = fakeAuth();
+    await admin.inviteUserByEmail('new@x.hu');
+    assert.equal(users.get('u-new')!.app_metadata.tenant_id, A);
+  });
+
+  it('closes other admin functions', () => {
+    const { admin } = fakeAuth();
+    assert.throws(() => admin.generateLink());
+    assert.throws(() => admin.mfa());
+  });
+});
+
+describe('proxy hooks', () => {
+  const req = (path: string, init?: { method?: string; headers?: Record<string, string> }) =>
+    new NextRequest(new URL(path, 'https://app.yelly.hu'), init);
+
+  it('strips forged tenant and pathname headers', () => {
+    const r = req('/ycode/api/pages', { headers: { 'x-tenant-id': B, 'x-pathname': '/ycode/api/platform/x' } });
+    assert.equal(prepareTenancy(r), null);
+    assert.equal(r.headers.get('x-tenant-id'), null);
+    assert.equal(r.headers.get('x-pathname'), null);
+  });
+
+  it('closes whole-database and tenant-less routes', () => {
+    for (const path of ['/ycode/api/project/import', '/ycode/api/devtools/reset-db', '/api/templates/1/apply', '/ycode/api/v1/pages', '/ycode/mcp/abc']) {
+      assert.equal(prepareTenancy(req(path, { method: 'POST' }))?.status, 404, path);
+    }
+  });
+
+  it('sends site pages to the builder', () => {
+    const res = prepareTenancy(req('/about'));
+    assert.equal(res?.status, 307);
+    assert.equal(res?.headers.get('location'), 'https://app.yelly.hu/ycode');
+  });
+
+  it('keeps visitor endpoints behind the session', () => {
+    assert.equal(needsTenantSession(req('/ycode/api/form-submissions', { method: 'POST' })), true);
+    assert.equal(needsTenantSession(req('/ycode/api/collections/1/items/filter', { method: 'POST' })), true);
+    assert.equal(needsTenantSession(req('/ycode/api/pages')), false);
+  });
+
+  it('attaches the user’s tenant or refuses', () => {
+    const ok = req('/ycode/api/pages');
+    assert.equal(attachTenant(ok, { app_metadata: { tenant_id: A } }), null);
+    assert.equal(ok.headers.get('x-tenant-id'), A);
+    assert.equal(attachTenant(req('/ycode/api/pages'), { app_metadata: {} })?.status, 403);
+  });
+});
+
+describe('platform secret', () => {
+  it('needs a long secret and an exact match', () => {
+    const before = process.env.YELLY_PLATFORM_SECRET;
+    process.env.YELLY_PLATFORM_SECRET = 'short';
+    assert.equal(isPlatformAuthorized('Bearer short'), false);
+    process.env.YELLY_PLATFORM_SECRET = 's'.repeat(40);
+    assert.equal(isPlatformAuthorized(`Bearer ${'s'.repeat(40)}`), true);
+    assert.equal(isPlatformAuthorized(`Bearer ${'s'.repeat(39)}x`), false);
+    assert.equal(isPlatformAuthorized(null), false);
+    process.env.YELLY_PLATFORM_SECRET = before;
+  });
+});
+
+describe('realtime channel names', () => {
+  it('namespaces channels by tenant, or by user without one', async () => {
+    const { channelPrefix } = await import('./supabase-browser');
+    assert.equal(channelPrefix(A, 'u1'), `t:${A}:`);
+    assert.notEqual(channelPrefix(A, 'u1'), channelPrefix(B, 'u1'));
+    assert.equal(channelPrefix(null, 'u1'), 'u:u1:');
+  });
+});
+
+describe('build-time client', () => {
+  it('answers every query with no rows', async () => {
+    const { emptyBuildClient } = await import('./scope-client');
+    const client = emptyBuildClient();
+    const list = await client.from('pages').select('*').eq('is_published', true);
+    assert.deepEqual(list.data, []);
+    const one = await client.from('pages').select('*').limit(1).single();
+    assert.equal(one.data, null);
+  });
+});

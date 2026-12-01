@@ -4,6 +4,7 @@ import type { NextRequest } from 'next/server';
 import { applySecurityHeaders } from '@/lib/security-headers-server';
 import { getSupabaseConfig } from '@/lib/supabase-server';
 import { prefetchYcodePublishedAt } from '@/lib/ycode-html-comment';
+import { attachTenant, attachTenantForAuthRoutes, needsTenantSession, prepareTenancy } from '@/tenancy/proxy-tenancy';
 
 /**
  * Public API routes that skip authentication.
@@ -13,6 +14,7 @@ const PUBLIC_API_PREFIXES = [
   '/ycode/api/supabase/', // Supabase config — needed for browser client init
   '/ycode/api/auth/',     // Auth callbacks and session checks
   '/ycode/api/v1/',       // Public API — has own API key auth
+  '/ycode/api/platform/', // Yelly tenant management — has own secret auth
 ];
 
 /**
@@ -75,7 +77,8 @@ function isPublicApiRoute(pathname: string, method: string, searchParams: URLSea
  * Returns a 401 response if not authenticated, or null to continue.
  */
 async function verifyApiAuth(request: NextRequest): Promise<NextResponse | null> {
-  if (isPublicApiRoute(request.nextUrl.pathname, request.method, request.nextUrl.searchParams)) {
+  if (isPublicApiRoute(request.nextUrl.pathname, request.method, request.nextUrl.searchParams)
+      && !needsTenantSession(request)) {
     return null;
   }
 
@@ -118,6 +121,9 @@ async function verifyApiAuth(request: NextRequest): Promise<NextResponse | null>
     );
   }
 
+  const noTenant = attachTenant(request, user);
+  if (noTenant) return noTenant;
+
   // Authenticated — pass through with any refreshed cookies
   const authResponse = NextResponse.next({ request });
   response.cookies.getAll().forEach((cookie) => {
@@ -129,6 +135,10 @@ async function verifyApiAuth(request: NextRequest): Promise<NextResponse | null>
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  const closed = prepareTenancy(request);
+  if (closed) return closed;
+  await attachTenantForAuthRoutes(request);
 
   // MCP endpoints use their own token-based authentication — skip session auth.
   // Cloud overlay proxies MUST also exempt these paths to avoid login redirects.

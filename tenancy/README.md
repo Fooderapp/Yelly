@@ -1,0 +1,81 @@
+# Yelly multi-tenancy
+
+Yelly is Ycode with many customers (tenants) in one installation. Each
+customer signs in to the same editor and only ever sees their own website.
+
+All Yelly code lives in this folder, plus a few lines in `proxy.ts`,
+`tsconfig.json` and `package.json`, and one migration
+(`database/migrations/20261201000001_yelly_tenancy.ts`). Upstream Ycode
+files are otherwise untouched, so new Ycode releases can be merged.
+
+## How isolation works
+
+| Layer | What enforces it | File |
+| --- | --- | --- |
+| Database rows | `tenant_id` on every content table, a RESTRICTIVE RLS policy, and a PostgREST pre-request hook that demotes tenant requests from `service_role` to `tenant_scoped` | `tenancy-sql.ts` |
+| Which tenant a request is for | `proxy.ts` strips any incoming `x-tenant-id`, then sets it from the signed-in user's `app_metadata.tenant_id` | `proxy-tenancy.ts` |
+| Server code | `@/lib/supabase-server` is mapped to an overlay whose `getSupabaseAdmin()` returns a client that sends the tenant header; with no tenant it returns null | `supabase-server.ts` |
+| Storage files | Every object path gets the tenant id as its first folder | `scope-client.ts` |
+| Users and invites | Auth admin calls only see and change users of the tenant | `scope-client.ts` |
+| Live collaboration | Realtime channel names get the tenant id in front | `supabase-browser.ts` |
+
+A signed-in user's browser token carries the tenant in `app_metadata`, and the
+database takes the tenant from there for `authenticated` requests, so a user
+can never pick another tenant with a header.
+
+Closed for now (they work on the whole database, or have no signed-in user):
+`.ycode` project import/export, devtools, template apply, the public v1 API,
+MCP, and serving published sites from this app. Published sites go to the
+customer's own hosting through the static export.
+
+## First deployment
+
+1. Create the Supabase project and connect it through Ycode's setup wizard as
+   usual. The wizard runs all migrations, including the tenancy one.
+2. In Vercel, add the environment variable `YELLY_PLATFORM_SECRET`: a random
+   string of at least 32 characters (for example `openssl rand -hex 32`).
+3. Create the first customer (tenant) and invite its owner:
+
+   ```bash
+   curl -X POST https://<your-app>/ycode/api/platform/tenants \
+     -H "Authorization: Bearer $YELLY_PLATFORM_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{"slug":"demo","name":"Demo Kft.","ownerEmail":"owner@example.com"}'
+   ```
+
+   The owner gets Supabase's invitation email. If the email already has an
+   account without a workspace (such as the admin created in the setup
+   wizard), it is linked to the new tenant instead.
+
+Other platform calls (same header):
+
+- `GET /ycode/api/platform/tenants`: list tenants
+- `PATCH /ycode/api/platform/tenants` `{"id":"…","status":"suspended"}`: suspend or reactivate
+- `POST /ycode/api/platform/tenancy`: re-apply isolation (see below)
+
+## Merging a new Ycode release
+
+```bash
+git fetch upstream
+git merge upstream/main
+npm run test:tenancy
+```
+
+After deploying: run `POST /ycode/api/setup/migrate`, then
+`POST /ycode/api/platform/tenancy`, so tables added by the release get a
+`tenant_id` and the isolation policy.
+
+Watch for upstream migrations that **insert** rows: they have no tenant and
+will fail on the `NOT NULL` tenant column. Such seed rows belong to the
+starter template tenant (`00000000-0000-0000-0000-000000000000`).
+
+## Tests
+
+- `npm run test:tenancy`: unit tests for the overlay, proxy hooks and scoping.
+- `npm run test:tenancy-db`: builds a local database that imitates Supabase,
+  runs every migration and checks isolation end to end. Needs a local
+  Postgres reachable as `postgres` (set `PGHOST` / `PGPORT`).
+
+Still to verify on a real Supabase project: that it accepts the pre-request
+hook (`ALTER ROLE authenticator SET pgrst.db_pre_request`) and the
+`GRANT tenant_scoped TO service_role` used to switch roles.
