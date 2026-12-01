@@ -193,7 +193,8 @@ BEGIN
   INSERT INTO public.tenants (slug, name) VALUES (p_slug, p_name) RETURNING id INTO tid;
 
   CREATE TEMP TABLE IF NOT EXISTS yelly_id_map (old_id uuid PRIMARY KEY, new_id uuid NOT NULL) ON COMMIT DROP;
-  DELETE FROM yelly_id_map;
+  -- Supabase loads pg-safeupdate for API requests: no DELETE without WHERE.
+  TRUNCATE yelly_id_map;
   INSERT INTO yelly_id_map
     SELECT DISTINCT id, gen_random_uuid() FROM (
       SELECT id FROM public.page_folders WHERE tenant_id = tpl

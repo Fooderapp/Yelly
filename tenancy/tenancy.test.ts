@@ -270,3 +270,17 @@ describe('platform console helpers', () => {
     assert.equal(prepareTenancy(new NextRequest(new URL('/no-workspace', 'https://app.yelly.hu'))), null);
   });
 });
+
+describe('tenancy SQL', () => {
+  it('has no UPDATE or DELETE without WHERE (Supabase pg-safeupdate refuses them)', async () => {
+    const { TENANCY_SQL } = await import('./tenancy-sql');
+    const sql = TENANCY_SQL.replace(/--.*$/gm, ' ');
+    const statements = [...sql.matchAll(/\b(DELETE FROM\s+[\w.%]+|UPDATE\s+[\w.%]+\s+SET)\b([^;]*)/gi)];
+    assert.ok(statements.length > 0);
+    for (const [, head, rest] of statements) {
+      assert.match(rest, /\bWHERE\b/i, `${head} has no WHERE`);
+    }
+    // The old offender, kept out on purpose:
+    assert.doesNotMatch(sql, /DELETE FROM yelly_id_map\s*;/);
+  });
+});

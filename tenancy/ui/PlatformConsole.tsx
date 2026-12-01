@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -61,8 +61,16 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editUrl, setEditUrl] = useState('');
 
+  const migrated = useRef(false);
+
   const load = useCallback(async () => {
     try {
+      if (!migrated.current) {
+        // Run pending migrations first, as the builder does on load, so a
+        // new deployment's database fixes are in place before tenants are made.
+        migrated.current = true;
+        await fetch('/ycode/api/setup/migrate', { method: 'POST' }).catch(() => null);
+      }
       setTenants(await call<TenantRow[]>('GET'));
       setLoadError(null);
     } catch (error) {
