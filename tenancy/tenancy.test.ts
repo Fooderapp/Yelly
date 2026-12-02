@@ -468,6 +468,64 @@ describe('MCP broadcast cache', () => {
   });
 });
 
+describe('custom domains', () => {
+  it('reads what people type as a hostname', async () => {
+    const { normalizeHostname } = await import('./hosting/hostnames');
+    assert.equal(normalizeHostname(' https://WWW.Kovacs.hu/rolunk?x=1 '), 'www.kovacs.hu');
+    assert.equal(normalizeHostname('kovács.hu'), 'xn--kovcs-zqa.hu');
+    assert.equal(normalizeHostname('shop.example.co.uk.'), 'shop.example.co.uk');
+    for (const bad of ['', 'localhost', 'not a domain', '-x.hu', 'x..hu', '1.2.3.4']) assert.equal(normalizeHostname(bad), null, bad);
+  });
+
+  it('connects a root domain as www plus a redirect, a subdomain on its own', async () => {
+    const { plan, dnsName } = await import('./hosting/hostnames');
+    assert.deepEqual(plan('kovacs.hu'), [
+      { hostname: 'www.kovacs.hu', redirectTo: null, primaryCandidate: true },
+      { hostname: 'kovacs.hu', redirectTo: 'www.kovacs.hu', primaryCandidate: false },
+    ]);
+    assert.deepEqual(plan('www.kovacs.hu'), plan('kovacs.hu'));
+    assert.deepEqual(plan('shop.kovacs.hu'), [{ hostname: 'shop.kovacs.hu', redirectTo: null, primaryCandidate: true }]);
+    assert.equal(plan('example.co.uk')[0].hostname, 'www.example.co.uk');
+    assert.equal(dnsName('www.kovacs.hu'), 'www');
+    assert.equal(dnsName('kovacs.hu'), '@');
+    assert.equal(dnsName('shop.example.co.uk'), 'shop');
+    assert.equal(dnsName('a.b.kovacs.hu'), 'a.b');
+  });
+
+  it('serves a domain only once Cloudflare has validated it and issued the certificate', async () => {
+    const { domainStatus } = await import('./hosting/cloudflare');
+    assert.deepEqual(domainStatus({ id: '1', hostname: 'x', status: 'active', ssl: { status: 'active' } }), { status: 'active', error: null });
+    assert.equal(domainStatus({ id: '1', hostname: 'x', status: 'active', ssl: { status: 'pending_validation' } }).status, 'pending');
+    assert.equal(domainStatus({ id: '1', hostname: 'x', status: 'pending', verification_errors: ['custom hostname does not CNAME to this zone.'] }).error, 'custom hostname does not CNAME to this zone.');
+    assert.equal(domainStatus({ id: '1', hostname: 'x', status: 'moved' }).status, 'error');
+  });
+
+  it('asks Cloudflare for an HTTP-validated certificate on the sites zone', async () => {
+    const { createCustomHostname, getSaasConfig, deleteCustomHostname } = await import('./hosting/cloudflare');
+    const config = getSaasConfig({ YELLY_CF_API_TOKEN: 't', YELLY_CF_ZONE_ID: 'z', YELLY_SITES_DOMAIN: 'yellysites.hu' })!;
+    assert.equal(config.cnameTarget, 'cname.yellysites.hu');
+    assert.equal(getSaasConfig({ YELLY_CF_ZONE_ID: 'z' }), null);
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fake = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (init.method === 'DELETE') return new Response(JSON.stringify({ success: false, errors: [{ message: 'not found' }] }), { status: 404 });
+      return new Response(JSON.stringify({ success: true, result: { id: 'ch1', hostname: 'www.kovacs.hu', status: 'pending' } }));
+    }) as unknown as typeof fetch;
+    const ch = await createCustomHostname(config, 'www.kovacs.hu', fake);
+    assert.equal(ch.id, 'ch1');
+    assert.equal(calls[0].url, 'https://api.cloudflare.com/client/v4/zones/z/custom_hostnames');
+    assert.equal((calls[0].init.headers as Record<string, string>).Authorization, 'Bearer t');
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)).ssl, { method: 'http', type: 'dv', settings: { min_tls_version: '1.2' } });
+    await deleteCustomHostname(config, 'gone', fake); // already gone is fine
+  });
+
+  it('adds the Domains page to settings without touching upstream’s list', async () => {
+    const { SETTINGS_NAV_ITEMS } = await import('./settings-nav-items');
+    assert.deepEqual(SETTINGS_NAV_ITEMS.slice(0, 2).map((i) => i.id), ['general', 'domains']);
+    assert.ok(SETTINGS_NAV_ITEMS.some((i) => i.id === 'users'));
+  });
+});
+
 describe('Yelly live sync', () => {
   it('turns change notes into the refreshes the editor needs', async () => {
     const { collect } = await import('./ui/useYellySync');

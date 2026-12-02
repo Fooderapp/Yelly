@@ -1,0 +1,14 @@
+/**
+ * Overlay of lib/settings-nav-items.ts (mapped in tsconfig "paths"; upstream
+ * extracted this list so overlays can change it): adds Yelly's Domains page.
+ */
+
+import { SETTINGS_NAV_ITEMS as BASE, type SettingsNavItem } from '../lib/settings-nav-items';
+
+export type { SettingsNavItem };
+
+export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
+  ...BASE.slice(0, 1),
+  { id: 'domains', label: 'Domains', path: '/ycode/settings/domains' },
+  ...BASE.slice(1),
+];

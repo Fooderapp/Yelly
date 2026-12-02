@@ -189,4 +189,23 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 
+\echo 14. a domain belongs to one site: others can neither see nor claim it
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+INSERT INTO yelly_domains (hostname, is_primary) VALUES ('www.alpha.hu', true);
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.b'));
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM yelly_domains), 'beta sees alpha domains';
+  BEGIN INSERT INTO yelly_domains (hostname) VALUES ('www.alpha.hu'); RAISE EXCEPTION 'beta claimed alpha domain';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+  UPDATE yelly_domains SET status = 'active' WHERE hostname = 'www.alpha.hu';
+END $$;
+ROLLBACK;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  ASSERT (SELECT status FROM yelly_domains WHERE hostname = 'www.alpha.hu') = 'pending', 'beta changed alpha domain';
+  ASSERT (SELECT tenant_id FROM yelly_domains) = current_setting('yelly.a')::uuid, 'domain not stamped with tenant';
+END $$;
+ROLLBACK;
+
 \echo ALL TENANT ISOLATION CHECKS PASSED

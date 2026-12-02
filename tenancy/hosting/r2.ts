@@ -5,7 +5,8 @@
  * Bucket layout:
  *   sites/<tenantId>/<path>          the site's files (index.html, a/..., ...)
  *   sites/<tenantId>/_manifest.json  keys of the last publish, to remove stale files
- *   hosts/<hostname>                 {"tenantId": "..."}: which site a hostname serves
+ *   hosts/<hostname>                 {"tenantId": "...", "redirectTo"?: "www.example.hu"}:
+ *                                    which site a hostname serves, or where it redirects
  */
 
 import type { S3Client } from '@aws-sdk/client-s3';
@@ -128,14 +129,26 @@ export function createR2SiteWriter(config: HostingConfig, tenantId: string): Wri
   };
 }
 
-/** Point a hostname at a tenant's site. */
-export async function mapHost(config: HostingConfig, hostname: string, tenantId: string): Promise<void> {
+/**
+ * Point a hostname at a tenant's site. With redirectTo, the Worker sends
+ * visitors on to that hostname instead (e.g. example.hu → www.example.hu).
+ */
+export async function mapHost(
+  config: HostingConfig, hostname: string, tenantId: string, options: { redirectTo?: string | null } = {},
+): Promise<void> {
   const { PutObjectCommand } = await import('@aws-sdk/client-s3');
   const client = await createR2Client(config);
   await client.send(new PutObjectCommand({
     Bucket: config.bucket,
     Key: `hosts/${hostname.toLowerCase()}`,
-    Body: JSON.stringify({ tenantId }),
+    Body: JSON.stringify(options.redirectTo ? { tenantId, redirectTo: options.redirectTo } : { tenantId }),
     ContentType: 'application/json',
   }));
+}
+
+/** Stop serving a hostname. */
+export async function unmapHost(config: HostingConfig, hostname: string): Promise<void> {
+  const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
+  const client = await createR2Client(config);
+  await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: `hosts/${hostname.toLowerCase()}` }));
 }

@@ -2,7 +2,9 @@
 /**
  * Yelly sites Worker: serves every published site from one R2 bucket.
  *
- *   hosts/<hostname>          {"tenantId": "..."}  which site a hostname serves
+ *   hosts/<hostname>          {"tenantId": "...", "redirectTo"?: "www.example.hu"}
+ *                             which site a hostname serves, or where it redirects
+ *                             (a customer's root domain → its www address)
  *   sites/<tenantId>/<path>   the site's files, written by the builder's Publish
  *
  * Clean URLs: /about serves sites/<id>/about/index.html.
@@ -13,21 +15,22 @@ import { candidates } from './paths.js';
 const HOST_TTL_MS = 60_000;
 const hostCache = new Map();
 
-async function tenantFor(env, host) {
+async function siteFor(env, host) {
   const hit = hostCache.get(host);
-  if (hit && hit.expires > Date.now()) return hit.tenantId;
+  if (hit && hit.expires > Date.now()) return hit.site;
   const obj = await env.SITES.get(`hosts/${host}`);
-  let tenantId = null;
+  let site = null;
   if (obj) {
     try {
-      tenantId = (await obj.json()).tenantId ?? null;
+      const value = await obj.json();
+      if (value.tenantId) site = { tenantId: value.tenantId, redirectTo: value.redirectTo ?? null };
     } catch {
-      tenantId = null;
+      site = null;
     }
   }
   if (hostCache.size > 10_000) hostCache.clear();
-  hostCache.set(host, { tenantId, expires: Date.now() + (tenantId ? HOST_TTL_MS : 10_000) });
-  return tenantId;
+  hostCache.set(host, { site, expires: Date.now() + (site ? HOST_TTL_MS : 10_000) });
+  return site;
 }
 
 function respond(obj, status = 200, method = 'GET') {
@@ -55,8 +58,12 @@ export default {
     const url = new URL(request.url);
     const host = url.hostname.toLowerCase();
 
-    const tenantId = await tenantFor(env, host);
-    if (!tenantId) return notFoundPage('This site has not been published yet.');
+    const site = await siteFor(env, host);
+    if (!site) return notFoundPage('This site has not been published yet.');
+    if (site.redirectTo && /^[a-z0-9.-]+$/.test(site.redirectTo) && site.redirectTo !== host) {
+      return Response.redirect(`https://${site.redirectTo}${url.pathname}${url.search}`, 301);
+    }
+    const { tenantId } = site;
 
     const root = `sites/${tenantId}/`;
     for (const key of candidates(url.pathname)) {

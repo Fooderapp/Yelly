@@ -24,6 +24,9 @@
       }
     ],
     "paths": {
+      "@/lib/settings-nav-items": [
+        "./tenancy/settings-nav-items"
+      ],
       "@/lib/supabase-server": [
         "./tenancy/supabase-server"
       ],

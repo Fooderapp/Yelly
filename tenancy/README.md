@@ -95,6 +95,20 @@ engine accepts our writer through one small option (`exportSite(jobId,
 { writers })`). `GET/POST /ycode/api/hosting` shows the site address and
 publishes again. Setup: `cloudflare/sites-worker/README.md`.
 
+
+### Custom domains
+
+Settings → **Domains** (`tenancy/ui/DomainsSettings.tsx`, added to upstream's
+settings menu through the `lib/settings-nav-items` overlay) connects a
+customer's domain as a Cloudflare for SaaS custom hostname
+(`tenancy/hosting/cloudflare.ts`, `domains.ts`; table `yelly_domains`, per
+tenant, hostname unique across tenants). Adding `example.hu` connects
+`www.example.hu` plus `example.hu` redirecting to it. The hostname is mapped
+to the site in R2 only once Cloudflare reports both the hostname and its
+certificate active, i.e. once its DNS points at us. The main domain becomes
+the site's address (`tenants.settings.site_url`). Setup steps:
+`cloudflare/sites-worker/README.md`.
+
 ## First deployment
 
 1. Create the Supabase project and connect it through Ycode's setup wizard as

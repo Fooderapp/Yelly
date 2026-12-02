@@ -8,8 +8,10 @@ workers_dev = false
 binding = "SITES"
 bucket_name = "yelly-sites"
 
-# Every subdomain of the sites domain is a published site.
-# Replace yellysites.hu with your YELLY_SITES_DOMAIN.
+# Every hostname on the sites zone is a published site: its subdomains and,
+# through Cloudflare for SaaS, customers' own domains (custom hostnames reach
+# the Worker only through a */* route). Replace yellysites.hu with your
+# YELLY_SITES_DOMAIN.
 routes = [
-  { pattern = "*.yellysites.hu/*", zone_name = "yellysites.hu" },
+  { pattern = "*/*", zone_name = "yellysites.hu" },
 ]

@@ -14,7 +14,7 @@ The builder's **Publish** exports the site into `sites/<tenantId>/` and points
    permission *Object Read & Write*, limited to the `yelly-sites` bucket.
    Note the *Access Key ID*, the *Secret Access Key* and your *Account ID*.
 5. **Worker:** in this folder, set your domain in `wrangler.toml`
-   (`*.yellysites.hu/*` and `zone_name`), then:
+   (`zone_name`; the route is `*/*`, so customers' domains reach it too), then:
 
    ```bash
    npx wrangler login
@@ -34,6 +34,36 @@ The builder's **Publish** exports the site into `sites/<tenantId>/` and points
 After that, **Publish** in the builder also puts the site live at
 `https://<workspace-slug>.yellysites.hu`, and the builder's site links point
 there.
+
+## Customers' own domains (Cloudflare for SaaS)
+
+Settings → **Domains** in the builder connects a customer's domain. Adding
+`example.hu` connects `www.example.hu` as the address and `example.hu` as a
+redirect to it (root domains need a CNAME-capable DNS, which most providers
+don't offer, so `www` is the address that always works). The customer adds a
+CNAME to `cname.yellysites.hu`; Cloudflare validates the domain over HTTP,
+issues the certificate, and only then does the builder point the hostname
+at the site. 100 domains are included free; more cost $0.10 a month each.
+
+1. **Enable:** Cloudflare dashboard → the `yellysites.hu` zone → SSL/TLS →
+   **Custom Hostnames** → enable Cloudflare for SaaS (needs a payment method,
+   even within the free 100).
+2. **Fallback origin:** add DNS record `fallback` → `AAAA` `100::`, Proxied,
+   and set `fallback.yellysites.hu` as the **Fallback Origin** on that page.
+3. **CNAME target:** add DNS record `cname` → `CNAME` `fallback.yellysites.hu`,
+   Proxied. This is what customers point their domains at.
+4. **API token:** My Profile → API Tokens → Create token → custom, permission
+   *Zone · SSL and Certificates · Edit*, zone `yellysites.hu`.
+5. **Vercel environment variables**, then redeploy:
+
+   | Variable | Value |
+   | --- | --- |
+   | `YELLY_CF_API_TOKEN` | the token from step 4 |
+   | `YELLY_CF_ZONE_ID` | Zone ID (zone Overview page, right column) |
+   | `YELLY_CNAME_TARGET` | `cname.yellysites.hu` (optional, this is the default) |
+
+6. Redeploy the Worker if `wrangler.toml` still has the old
+   `*.yellysites.hu/*` route: the route must be `*/*`.
 
 ## Tests
 

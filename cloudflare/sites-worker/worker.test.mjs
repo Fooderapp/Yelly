@@ -50,3 +50,15 @@ test('serves the site of the hostname, and only that site', async () => {
   assert.equal((await get('https://unknown.yellysites.hu/')).status, 404);
   assert.equal((await worker.fetch(new Request('https://alpha.yellysites.hu/', { method: 'POST' }), env)).status, 405);
 });
+
+test('a root domain redirects to its www address, keeping the path', async () => {
+  const env = { SITES: fakeBucket({
+    'hosts/www.kovacs.hu': JSON.stringify({ tenantId: 'A' }),
+    'hosts/kovacs.hu': JSON.stringify({ tenantId: 'A', redirectTo: 'www.kovacs.hu' }),
+    'sites/A/index.html': 'home',
+  }) };
+  const res = await worker.fetch(new Request('https://kovacs.hu/rolunk?x=1'), env);
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get('location'), 'https://www.kovacs.hu/rolunk?x=1');
+  assert.equal(await (await worker.fetch(new Request('https://www.kovacs.hu/'), env)).text(), 'home');
+});

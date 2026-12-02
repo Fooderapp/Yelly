@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import { exportSite } from '@/lib/apps/static-export';
 import type { ExportJob } from '@/lib/apps/static-export/types';
 
-import { getPlatformSupabaseAdmin, runWithTenantId } from '../supabase-server';
+import { getPlatformSupabaseAdmin, getTenantSupabaseAdmin, runWithTenantId } from '../supabase-server';
 import { isTenantId } from '../tenant-id';
 import { createR2SiteWriter, defaultSiteHost, getHostingConfig, mapHost } from './r2';
 
@@ -56,6 +56,12 @@ export async function publishTenantSite(tenantId: string, jobId: string = random
 
   if (job.status === 'completed') {
     await mapHost(config, defaultSiteHost(tenant.slug, config), tenantId);
+    // Connected domains too, so a publish also repairs their mapping.
+    const client = await getTenantSupabaseAdmin(tenantId);
+    const { data: domains } = client
+      ? await client.from('yelly_domains').select('hostname, redirect_to').eq('status', 'active')
+      : { data: [] };
+    for (const d of domains ?? []) await mapHost(config, d.hostname, tenantId, { redirectTo: d.redirect_to });
   }
   return job;
 }
