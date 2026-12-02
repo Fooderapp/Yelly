@@ -437,6 +437,14 @@ describe('comments', () => {
     assert.ok(short.length < 500);
   });
 
+  it('gives authors stable initials and colours', async () => {
+    const { avatarColor, initials } = await import('./ui/comments/parts');
+    assert.equal(initials('berci@yelly.hu'), 'B');
+    assert.equal(initials('anna.kovacs@x.hu'), 'AK');
+    assert.equal(initials('Nagy Bertalan'), 'NB');
+    assert.equal(avatarColor('berci@yelly.hu'), avatarColor('berci@yelly.hu'));
+  });
+
   it('builds prefilled links for each AI client', async () => {
     const { agentLink } = await import('./ui/comments/agent-links');
     assert.equal(agentLink('claude', 'a b&c'), 'https://claude.ai/new?q=a%20b%26c');
@@ -480,7 +488,8 @@ describe('canvas comment geometry', () => {
 
   it('keeps popovers on screen', async () => {
     const g = await import('./ui/comments/geometry');
-    assert.deepEqual(g.placePopover({ x: 1400, y: 900 }, { width: 300, height: 200 }, { width: 1440, height: 1000 }), { left: 1082, top: 788 });
+    assert.deepEqual(g.placePopover({ x: 200, y: 300 }, { width: 300, height: 200 }, { width: 1440, height: 1000 }), { left: 240, top: 268 });
+    assert.deepEqual(g.placePopover({ x: 1400, y: 900 }, { width: 300, height: 200 }, { width: 1440, height: 1000 }), { left: 1092, top: 788 });
   });
 });
 

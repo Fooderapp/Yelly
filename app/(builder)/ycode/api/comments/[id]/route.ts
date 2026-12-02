@@ -3,19 +3,32 @@ import { NextRequest } from 'next/server';
 import { noCache } from '@/lib/api-response';
 import { canManageMembers, resolveRole } from '@/lib/roles';
 import { getAuthUser } from '@/lib/supabase-auth';
-import { CommentError, deleteComment, setStatus } from '@/tenancy/comments/repository';
+import { CommentError, deleteComment, moveComment, setStatus } from '@/tenancy/comments/repository';
 
 export const dynamic = 'force-dynamic';
 
 type Context = { params: Promise<{ id: string }> };
 
-/** PATCH { status: 'open' | 'resolved' } · DELETE (own comments; owners/admins any) */
+/**
+ * PATCH { status: 'open' | 'resolved' } or { anchor, layer_id, layer_snapshot } (move the pin)
+ * DELETE (own comments; owners/admins any)
+ */
 export async function PATCH(request: NextRequest, { params }: Context) {
   try {
     const auth = await getAuthUser();
     if (!auth) return noCache({ error: 'Not signed in' }, 401);
     const { id } = await params;
-    const { status } = await request.json();
+    const body = await request.json();
+    if (body.anchor) {
+      const role = resolveRole(auth.user.app_metadata?.role as string);
+      const moved = await moveComment(
+        id,
+        { layerId: body.layer_id ?? null, anchor: body.anchor, snapshot: body.layer_snapshot },
+        { userId: auth.user.id, canManage: canManageMembers(role) },
+      );
+      return noCache({ data: moved });
+    }
+    const { status } = body;
     if (status !== 'open' && status !== 'resolved') return noCache({ error: 'Invalid status' }, 400);
     const comment = await setStatus(id, status, auth.user.email ?? 'User');
     return noCache({ data: comment });

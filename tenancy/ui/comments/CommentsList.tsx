@@ -92,7 +92,7 @@ export default function CommentsList() {
           </div>
         )}
         {shown.map((thread) => (
-          <div key={thread.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <div key={thread.id} className="rounded-xl border border-white/10 bg-white/[0.02] overflow-visible">
             <ThreadView
               thread={thread}
               onSelectElement={thread.layer_id ? () => {

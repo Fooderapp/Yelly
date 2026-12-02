@@ -151,6 +151,28 @@ export async function setStatus(id: string, status: 'open' | 'resolved', by: str
   return data as YellyComment;
 }
 
+/** Moves a thread's pin (Figma-style drag): its own author, or owners/admins. */
+export async function moveComment(
+  id: string,
+  to: { layerId: string | null; anchor: CommentAnchor; snapshot?: LayerSnapshot },
+  requester: { userId: string; canManage: boolean },
+): Promise<YellyComment> {
+  const comment = await getComment(id);
+  if (!comment || comment.parent_id) throw new CommentError('Comment not found', 404);
+  if (!requester.canManage && comment.author_id !== requester.userId) {
+    throw new CommentError('You can only move your own comments', 403);
+  }
+  const { data, error } = await (await db()).from(TABLE).update({
+    layer_id: to.layerId ? String(to.layerId).slice(0, 200) : null,
+    anchor: clampAnchor(to.anchor),
+    ...(to.snapshot ? { layer_snapshot: to.snapshot } : {}),
+    updated_at: new Date().toISOString(),
+  }).eq('id', id).select('*').single();
+  if (error) throw new CommentError(error.message, 500);
+  await announce(comment.page_id);
+  return data as YellyComment;
+}
+
 export async function deleteComment(id: string, requester: { userId: string; canManage: boolean }): Promise<void> {
   const comment = await getComment(id);
   if (!comment) throw new CommentError('Comment not found', 404);

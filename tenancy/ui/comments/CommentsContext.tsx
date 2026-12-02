@@ -9,6 +9,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { createBrowserClient } from '@/lib/supabase-browser';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { useEditorStore } from '@/stores/useEditorStore';
 
 import {
@@ -52,6 +53,9 @@ interface CommentsState {
   createThread: (input: NewThreadInput) => Promise<CommentThread | null>;
   reply: (threadId: string, body: string) => Promise<void>;
   setStatus: (threadId: string, status: 'open' | 'resolved') => Promise<void>;
+  moveThread: (threadId: string, to: { layerId: string | null; anchor: CommentAnchor; snapshot?: LayerSnapshot }) => Promise<void>;
+  deleteComment: (commentId: string) => Promise<void>;
+  me: { id: string | null; name: string };
   askAi: (threadIds?: string[]) => Promise<number>;
   setAutoAi: (on: boolean) => Promise<void>;
   reload: () => Promise<void>;
@@ -163,6 +167,24 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
     await reload();
   }, [reload]);
 
+  const moveThread = useCallback(async (threadId: string, to: { layerId: string | null; anchor: CommentAnchor; snapshot?: LayerSnapshot }) => {
+    // Optimistic: the pin stays where it was dropped while the request runs.
+    setThreads((prev) => prev?.map((t) => (t.id === threadId ? { ...t, layer_id: to.layerId, anchor: to.anchor } : t)) ?? prev);
+    try {
+      await api(`/ycode/api/comments/${threadId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ layer_id: to.layerId, anchor: to.anchor, layer_snapshot: to.snapshot }),
+      });
+    } finally {
+      await reload();
+    }
+  }, [reload]);
+
+  const deleteComment = useCallback(async (commentId: string) => {
+    await api(`/ycode/api/comments/${commentId}`, { method: 'DELETE' });
+    await reload();
+  }, [reload]);
+
   const askAi = useCallback(async (threadIds?: string[]) => {
     const result = await api<{ queued: number }>('/ycode/api/comments/ai', {
       method: 'POST',
@@ -195,8 +217,11 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
         setCommentMode((on) => !on);
         e.preventDefault();
       } else if (e.key === 'Escape') {
-        setCommentMode(false);
-        setActiveThreadId(null);
+        // First Esc closes the open thread, the next one leaves comment mode.
+        setActiveThreadId((open) => {
+          if (!open) setCommentMode(false);
+          return null;
+        });
       }
     };
     const docs = new Set<Document>([document]);
@@ -217,12 +242,18 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
     };
   }, [enabled]);
 
+  const user = useAuthStore((s) => s.user);
+  const me = useMemo(() => ({
+    id: user?.id ?? null,
+    name: (user?.user_metadata?.full_name as string | undefined) || user?.email || 'You',
+  }), [user]);
+
   const openThreads = useMemo(() => (threads ?? []).filter((t) => t.status === 'open'), [threads]);
 
   const value: CommentsState = {
     scope, threads, openThreads, error, autoAi, agentAvailable,
     commentMode, setCommentMode, activeThreadId, setActiveThreadId, listOpen, setListOpen,
-    createThread, reply, setStatus, askAi, setAutoAi, reload,
+    createThread, reply, setStatus, moveThread, deleteComment, me, askAi, setAutoAi, reload,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

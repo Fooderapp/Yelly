@@ -45,10 +45,11 @@ export function pinPosition(
 
 /** Keep a popover of the given size on screen, next to a point. */
 export function placePopover(point: { x: number; y: number }, size: { width: number; height: number }, viewport: { width: number; height: number }) {
+  // Beside the pin (32px, tip at the point), top-aligned with it, as in Figma.
   const margin = 12;
-  let left = point.x + 18;
-  let top = point.y - 12;
-  if (left + size.width > viewport.width - margin) left = point.x - size.width - 18;
+  let left = point.x + 40;
+  let top = point.y - 32;
+  if (left + size.width > viewport.width - margin) left = point.x - size.width - 8;
   if (top + size.height > viewport.height - margin) top = viewport.height - margin - size.height;
   return { left: Math.max(margin, left), top: Math.max(margin, top) };
 }
