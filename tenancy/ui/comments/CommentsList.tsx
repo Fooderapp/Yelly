@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useEditorStore } from '@/stores/useEditorStore';
 
 import { useComments } from './CommentsContext';
+import SendToAgent from './SendToAgent';
 import ThreadView from './ThreadView';
 
 export function AutoAiToggle() {
@@ -26,36 +27,6 @@ export function AutoAiToggle() {
       </button>
       AI works on new comments
     </label>
-  );
-}
-
-export function AskAiAllButton({ size = 'sm' }: { size?: 'sm' | 'default' }) {
-  const { openThreads, askAi, agentAvailable } = useComments();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const waiting = openThreads.filter((t) => t.ai_status !== 'queued' && t.ai_status !== 'working');
-  if (!agentAvailable || waiting.length === 0) return null;
-  return (
-    <span className="inline-flex items-center gap-2">
-      <Button
-        size={size} disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setMessage(null);
-          try {
-            await askAi(waiting.map((t) => t.id));
-          } catch (e) {
-            setMessage(e instanceof Error ? e.message : 'Could not start');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? <Spinner /> : <Icon name="sparkles" className="size-3.5 shrink-0" />}
-        AI: fix {waiting.length === 1 ? 'this comment' : `all ${waiting.length}`}
-      </Button>
-      {message && <span className="text-[11px] text-red-400">{message}</span>}
-    </span>
   );
 }
 
@@ -94,7 +65,7 @@ export default function CommentsList() {
 
       {(agentAvailable || openThreads.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-white/10">
-          <AskAiAllButton />
+          <SendToAgent />
           <AutoAiToggle />
         </div>
       )}

@@ -29,9 +29,9 @@ import ThreadView from './ThreadView';
 
 const CANVAS_SELECTOR = 'iframe[title="Canvas Editor"]';
 
-// A speech-bubble cursor with its tip at the bottom-left (hotspot 2 22).
+// A rounded-square comment cursor, its sharp corner at the bottom-left (hotspot 2 22).
 const COMMENT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2 22V8a6 6 0 0 1 6-6h8a6 6 0 0 1 6 6v2a6 6 0 0 1-6 6H8z" fill="#3b82f6" stroke="white" stroke-width="1.5"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2.5 21.5V7.5a5 5 0 0 1 5-5h9a5 5 0 0 1 5 5v9a5 5 0 0 1-5 5z" fill="#3b82f6" stroke="white" stroke-width="1.5"/></svg>',
 )}") 2 22, crosshair`;
 
 interface Draft {
@@ -238,7 +238,7 @@ export default function CanvasCommentLayer() {
             onClick={() => setActiveThreadId(activeThreadId === t.id ? null : t.id)}
             title={t.body}
             style={{ left: pos.x, top: pos.y }}
-            className={`fixed z-[70] -translate-y-full flex items-center justify-center size-7 rounded-full rounded-bl-none border-2 border-white text-[11px] font-semibold text-white shadow-lg
+            className={`fixed z-[70] -translate-y-full flex items-center justify-center size-7 rounded-[9px] rounded-bl-[3px] border-2 border-white text-[11px] font-semibold text-white shadow-lg
               ${t.status === 'resolved' ? 'bg-neutral-500' : 'bg-blue-500'} ${activeThreadId === t.id ? 'ring-2 ring-blue-300' : ''} ${working ? 'animate-pulse' : ''}`}
           >
             {t.replies.length ? t.replies.length + 1 : initial || i + 1}
@@ -250,7 +250,7 @@ export default function CanvasCommentLayer() {
       {draft && (
         <>
           <div
-            className="fixed z-[70] -translate-y-full size-7 rounded-full rounded-bl-none border-2 border-white bg-blue-500 shadow-lg pointer-events-none"
+            className="fixed z-[70] -translate-y-full size-7 rounded-[9px] rounded-bl-[3px] border-2 border-white bg-blue-500 shadow-lg pointer-events-none"
             style={{ left: draft.point.x, top: draft.point.y }}
           />
           <Popover point={draft.point} width={300}>

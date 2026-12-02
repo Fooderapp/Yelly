@@ -4,7 +4,8 @@
 
 import Icon from '@/components/ui/icon';
 
-import { AskAiAllButton, AutoAiToggle } from './CommentsList';
+import { AutoAiToggle } from './CommentsList';
+import SendToAgent from './SendToAgent';
 import { useComments } from './CommentsContext';
 
 export default function CommentModeBar() {
@@ -19,7 +20,7 @@ export default function CommentModeBar() {
       >
         {openThreads.length} open
       </button>
-      <AskAiAllButton />
+      <SendToAgent />
       <AutoAiToggle />
       <button
         type="button" onClick={() => setCommentMode(false)}

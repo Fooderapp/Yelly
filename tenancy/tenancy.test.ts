@@ -425,6 +425,26 @@ describe('comments', () => {
     assert.doesNotMatch(aiPromptForThread(thread, { commentTools: false }), /resolve_comment/);
   });
 
+  it('builds one prompt for every open thread and a short MCP prompt', async () => {
+    const { allThreadsPrompt, mcpAgentPrompt } = await import('./comments/prompt');
+    const t = (id: string, body: string) => ({ ...base, id, parent_id: null, body, replies: [] });
+    const all = allThreadsPrompt([t('t1', 'Shorter please'), t('t2', 'Bluer')]);
+    assert.match(all, /2 open comments/);
+    assert.match(all, /1\. \[t1\][\s\S]*Shorter please[\s\S]*2\. \[t2\][\s\S]*Bluer/);
+    const short = mcpAgentPrompt({ pageId: 'p1', pageName: 'Home' });
+    assert.match(short, /page "Home" \(p1\)/);
+    assert.match(short, /list_comments/);
+    assert.ok(short.length < 500);
+  });
+
+  it('builds prefilled links for each AI client', async () => {
+    const { agentLink } = await import('./ui/comments/agent-links');
+    assert.equal(agentLink('claude', 'a b&c'), 'https://claude.ai/new?q=a%20b%26c');
+    assert.equal(agentLink('claude-desktop', 'x'), 'claude://claude.ai/new?q=x');
+    assert.equal(agentLink('chatgpt', 'x'), 'https://chatgpt.com/?q=x');
+    assert.equal(agentLink('cursor', 'x'), 'https://cursor.com/link/prompt?text=x');
+  });
+
   it('takes a readable text excerpt from a layer', async () => {
     const { layerText } = await import('./comments/prompt');
     const layer = { id: 'h', name: 'heading', variables: { text: { type: 'dynamic_rich_text', data: { content: [{ type: 'text', text: 'Welcome <b>home</b>' }] } } } };

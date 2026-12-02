@@ -55,3 +55,39 @@ export function aiPromptForThread(thread: CommentThread, { commentTools = true }
       : 'Make the change, then tell me briefly what you did.',
   ].join('\n');
 }
+
+/**
+ * A short instruction for an AI client that has the Yelly MCP connector:
+ * the data comes from list_comments, so the link stays small.
+ */
+export function mcpAgentPrompt(scope: { pageId?: string | null; componentId?: string | null; pageName?: string | null }): string {
+  const where = scope.componentId
+    ? `component ${scope.componentId}`
+    : scope.pageId ? `page ${scope.pageName ? `"${scope.pageName}" (${scope.pageId})` : scope.pageId}` : 'my site';
+  return [
+    `Work through the open comments on ${where} of my website, using the Yelly connector.`,
+    'For each thread from list_comments: look at the element (get_layers), make the change, '
+      + 'reply_to_comment with what you did, then resolve_comment. If a request is unclear, ask in a reply and leave it open.',
+  ].join(' ');
+}
+
+/** Every open thread in one prompt, for chats without the connector. */
+export function allThreadsPrompt(threads: CommentThread[]): string {
+  const parts = threads.map((thread, i) => {
+    const element = thread.layer_id
+      ? `${thread.layer_snapshot?.name ?? 'Element'} (${thread.layer_id})${thread.layer_snapshot?.text ? `: “${thread.layer_snapshot.text}”` : ''}`
+      : 'Whole page';
+    const conversation = [thread, ...thread.replies]
+      .map((c) => `  ${c.author_kind === 'ai' ? 'AI' : c.author_name}: ${c.body}`)
+      .join('\n');
+    return `${i + 1}. [${thread.id}] ${element}\n${conversation}`;
+  });
+  return [
+    `Here are ${threads.length} open comment${threads.length === 1 ? '' : 's'} on my website. Work through them one by one:`,
+    '',
+    ...parts,
+    '',
+    'If you have the Yelly connector, make each change, reply_to_comment and resolve_comment. '
+      + 'Otherwise tell me exactly what to change for each.',
+  ].join('\n');
+}
