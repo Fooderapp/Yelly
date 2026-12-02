@@ -9,10 +9,11 @@
  * at a time, above its button.
  */
 
-import { MessageSquare } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { ButtonGroup } from '@/components/ui/button-group';
 import { useAuthStore } from '@/stores/useAuthStore';
 
 import AgentLauncher from './AgentLauncher';
@@ -20,6 +21,21 @@ import CanvasCommentLayer from './comments/CanvasCommentLayer';
 import CommentModeBar from './comments/CommentModeBar';
 import CommentsList from './comments/CommentsList';
 import { CommentsProvider, useComments } from './comments/CommentsContext';
+
+/** The comment bubble (the same shape as the pins and the cursor). */
+function CommentIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16" className="size-4"
+      fill="none" aria-hidden
+    >
+      <path
+        d="M2 14V7.5A5.5 5.5 0 0 1 7.5 2h1A5.5 5.5 0 0 1 14 7.5v1A5.5 5.5 0 0 1 8.5 14z" stroke="currentColor"
+        strokeWidth="1.4" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 const EDITOR_PATHS = ['/ycode/pages/', '/ycode/layers/', '/ycode/components/'];
 
@@ -29,25 +45,26 @@ function CommentsButton({ onOpenList }: { onOpenList: () => void }) {
   return (
     <div className="relative flex items-center">
       {listOpen && <CommentsList />}
-      <div className="flex items-center rounded-full bg-neutral-800 border border-white/10 shadow-lg overflow-hidden h-10">
-        <button
-          type="button"
+      <ButtonGroup className="rounded-xl bg-popover shadow-lg border border-border">
+        <Button
+          type="button" size="default"
+          variant={commentMode ? 'default' : 'ghost'}
           onClick={() => setCommentMode(!commentMode)}
-          className={`flex items-center gap-2 whitespace-nowrap pl-3 pr-3 h-full text-sm text-white ${commentMode ? 'bg-blue-500' : 'hover:bg-neutral-700'}`}
           title="Comment on the page (C)"
+          className={commentMode ? '' : 'text-foreground'}
         >
-          <MessageSquare className="size-4" />
+          <CommentIcon />
           Comment
-        </button>
-        <button
-          type="button" onClick={onOpenList}
-          className="relative flex items-center gap-1 h-full pl-2 pr-3 border-l border-white/10 text-sm text-white/70 hover:text-white hover:bg-neutral-700"
-          title="All comments"
+        </Button>
+        <Button
+          type="button" size="default"
+          variant="ghost" onClick={onOpenList}
+          title="All comments" className="relative px-3! border-l border-border"
         >
           {openThreads.length}
-          {working && <span className="absolute top-2 right-1.5 size-1.5 rounded-full bg-blue-400 animate-pulse" />}
-        </button>
-      </div>
+          {working && <span className="absolute top-2 right-1.5 size-1.5 rounded-full bg-purple-400 animate-pulse" />}
+        </Button>
+      </ButtonGroup>
     </div>
   );
 }

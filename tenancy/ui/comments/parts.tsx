@@ -2,10 +2,21 @@
 
 /** Small building blocks shared by the canvas comments (Figma-style). */
 
-import { ArrowUp } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 
+import { Button } from '@/components/ui/button';
+import Icon from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
+
+/**
+ * Floating surfaces use Ycode's popover tokens, so panels, cards and menus
+ * look like the rest of the editor (and follow its theme).
+ */
+export const SURFACE = 'bg-popover text-foreground border border-border shadow-lg';
+
+/** Above the canvas overlays (z-70s); Ycode's menus default to z-50. */
+export const MENU_Z = 'z-[90]';
 
 const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#10b981', '#06b6d4', '#eab308', '#ef4444'];
 
@@ -55,9 +66,9 @@ export const COMMENT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   + '</svg>',
 )}") 2 26, crosshair`;
 
-/** Figma-like composer: an input that grows, with a round send button inside. */
+/** Figma-like composer in Ycode's input style: grows as you type, send button inside. */
 export function Composer({
-  value, onChange, onSubmit, onCancel, placeholder, autoFocus, sending = false,
+  value, onChange, onSubmit, onCancel, placeholder, autoFocus, sending = false, className,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -66,6 +77,7 @@ export function Composer({
   placeholder: string;
   autoFocus?: boolean;
   sending?: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -77,7 +89,7 @@ export function Composer({
 
   const ready = value.trim().length > 0 && !sending;
   return (
-    <div className="flex items-end gap-1.5 rounded-xl bg-white/[0.06] border border-white/10 pl-3 pr-1 py-1 focus-within:border-blue-500/70">
+    <div className={cn('flex items-end gap-1 rounded-lg bg-input pl-3 pr-1 py-1 border border-transparent focus-within:border-ring transition-colors', className)}>
       <textarea
         ref={ref} autoFocus={autoFocus}
         value={value} rows={1}
@@ -94,16 +106,16 @@ export function Composer({
           }
         }}
         placeholder={placeholder}
-        className="flex-1 min-w-0 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-white placeholder:text-white/35 outline-none"
+        className="flex-1 min-w-0 resize-none bg-transparent py-1 text-xs leading-5 text-foreground placeholder:text-muted-foreground outline-none"
       />
-      <button
-        type="button" onClick={onSubmit}
-        disabled={!ready}
-        aria-label="Send"
-        className="mb-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-blue-500 text-white transition disabled:bg-white/10 disabled:text-white/30"
+      <Button
+        type="button" size="icon-xs"
+        variant={ready ? 'default' : 'secondary'}
+        onClick={onSubmit} disabled={!ready}
+        aria-label="Send" className="mb-0.5 rounded-full"
       >
-        {sending ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" strokeWidth={2.5} />}
-      </button>
+        {sending ? <Spinner className="size-3" /> : <Icon name="arrow-up" />}
+      </Button>
     </div>
   );
 }

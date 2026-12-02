@@ -7,26 +7,65 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import Icon from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import { useEditorStore } from '@/stores/useEditorStore';
 
+import type { CommentThread } from '../../comments/types';
 import { useComments } from './CommentsContext';
+import { Avatar, SURFACE } from './parts';
 import SendToAgent from './SendToAgent';
-import ThreadView from './ThreadView';
+import { AiStatusBadge, timeAgo } from './ThreadView';
 
 export function AutoAiToggle() {
   const { autoAi, setAutoAi, agentAvailable } = useComments();
   if (!agentAvailable) return null;
   return (
-    <label className="flex items-center gap-2 text-[11px] text-white/60 cursor-pointer select-none" title="Every new comment goes to the AI right away">
-      <button
-        type="button" role="switch"
-        aria-checked={autoAi} onClick={() => setAutoAi(!autoAi)}
-        className={`relative h-4 w-7 rounded-full transition-colors ${autoAi ? 'bg-blue-500' : 'bg-white/20'}`}
-      >
-        <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-all ${autoAi ? 'left-3.5' : 'left-0.5'}`} />
-      </button>
+    <label className="flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer select-none whitespace-nowrap" title="Every new comment goes to the AI right away">
+      <Switch
+        size="sm" checked={autoAi}
+        onCheckedChange={(on) => setAutoAi(on)}
+      />
       AI works on new comments
     </label>
+  );
+}
+
+/** One row, as in Figma's comment sidebar: click opens the thread on the canvas. */
+function ThreadPreview({ thread, onOpen }: { thread: CommentThread; onOpen: () => void }) {
+  const { setStatus } = useComments();
+  const resolved = thread.status === 'resolved';
+  return (
+    <div
+      role="button" tabIndex={0}
+      onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}
+      className="group relative flex gap-2.5 rounded-lg px-2.5 py-2.5 cursor-pointer hover:bg-secondary/60 transition-colors"
+    >
+      <Avatar name={thread.author_name} ai={thread.author_kind === 'ai'} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2 pr-7">
+          <span className="truncate text-xs font-medium text-foreground">{thread.author_name.split('@')[0]}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(thread.created_at)}</span>
+        </div>
+        <p className="mt-0.5 text-xs leading-[18px] text-foreground/90 line-clamp-2 break-words">{thread.body}</p>
+        <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="truncate">{thread.layer_snapshot?.name || (thread.layer_id ? 'Element' : 'Whole page')}</span>
+          {thread.replies.length > 0 && <span className="shrink-0">· {thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}</span>}
+          <AiStatusBadge thread={thread} />
+        </div>
+      </div>
+      <Button
+        type="button" size="icon-xs"
+        variant="ghost" title={resolved ? 'Reopen' : 'Resolve'}
+        aria-label={resolved ? 'Reopen' : 'Resolve'}
+        className={`absolute right-1.5 top-1.5 ${resolved ? 'text-green-400' : 'opacity-0 group-hover:opacity-100'}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setStatus(thread.id, resolved ? 'open' : 'resolved').catch(() => {});
+        }}
+      >
+        <Icon name={resolved ? 'check-circle' : 'check'} />
+      </Button>
+    </div>
   );
 }
 
@@ -40,41 +79,42 @@ export default function CommentsList() {
   return (
     <div
       role="dialog" aria-label="Comments"
-      className="absolute bottom-[calc(100%+12px)] right-0 w-[380px] max-h-[75vh] flex flex-col rounded-2xl border border-white/10 bg-neutral-900/95 backdrop-blur shadow-2xl text-white"
+      className={`absolute bottom-[calc(100%+8px)] right-0 w-[380px] max-h-[75vh] flex flex-col rounded-xl ${SURFACE}`}
     >
-      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3 border-b border-white/10">
-        <h2 className="text-sm font-medium">Comments</h2>
-        <div className="flex items-center gap-1 text-xs">
+      <div className="flex items-center justify-between gap-2 pl-4 pr-2 py-2 border-b border-border">
+        <h2 className="text-xs font-medium text-foreground">Comments</h2>
+        <div className="flex items-center gap-0.5">
           {(['open', 'resolved'] as const).map((f) => (
-            <button
+            <Button
               key={f} type="button"
+              size="xs" variant={filter === f ? 'secondary' : 'ghost'}
               onClick={() => setFilter(f)}
-              className={`rounded-md px-2 py-1 ${filter === f ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white'}`}
             >
               {f === 'open' ? `Open${openThreads.length ? ` (${openThreads.length})` : ''}` : 'Resolved'}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button" onClick={() => setListOpen(false)}
-            className="ml-1 text-white/40 hover:text-white" aria-label="Close"
+          <Button
+            type="button" size="icon-xs"
+            variant="ghost" onClick={() => setListOpen(false)}
+            aria-label="Close"
           >
-            <Icon name="x" className="size-3.5" />
-          </button>
+            <Icon name="x" />
+          </Button>
         </div>
       </div>
 
       {(agentAvailable || openThreads.length > 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border">
           <SendToAgent />
           <AutoAiToggle />
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+      <div className="flex-1 overflow-y-auto px-2 py-2 flex flex-col gap-0.5">
         {!threads && !error && <Spinner />}
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
         {threads && shown.length === 0 && (
-          <div className="flex flex-col gap-2 items-start text-xs text-white/50">
+          <div className="flex flex-col gap-2 items-start px-2 py-1 text-xs text-muted-foreground">
             {filter === 'open' ? (
               <>
                 <p>No open comments on this page.</p>
@@ -92,20 +132,19 @@ export default function CommentsList() {
           </div>
         )}
         {shown.map((thread) => (
-          <div key={thread.id} className="rounded-xl border border-white/10 bg-white/[0.02] overflow-visible">
-            <ThreadView
-              thread={thread}
-              onSelectElement={thread.layer_id ? () => {
-                setSelectedLayerId(thread.layer_id);
-                setActiveThreadId(thread.id);
-              } : undefined}
-            />
-          </div>
+          <ThreadPreview
+            key={thread.id} thread={thread}
+            onOpen={() => {
+              if (thread.layer_id) setSelectedLayerId(thread.layer_id);
+              setCommentMode(true);
+              setActiveThreadId(thread.id);
+            }}
+          />
         ))}
       </div>
 
       {!agentAvailable && (
-        <p className="px-4 pb-3 text-[11px] text-white/40">
+        <p className="px-4 pb-3 text-[11px] text-muted-foreground">
           To let the AI fix comments by itself, add an AI provider key in Settings → AI. Or connect Claude/ChatGPT
           (Build with AI) and ask it to work through your comments.
         </p>

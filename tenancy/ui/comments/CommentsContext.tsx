@@ -63,6 +63,9 @@ interface CommentsState {
 
 const Ctx = createContext<CommentsState | null>(null);
 
+/** For previews and tests: render comment UI with a fixed state. */
+export const CommentsStateProvider = Ctx.Provider;
+
 export function useComments(): CommentsState {
   const value = useContext(Ctx);
   if (!value) throw new Error('useComments outside CommentsProvider');
@@ -86,20 +89,42 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
 
+  const user = useAuthStore((s) => s.user);
+  const me = useMemo(() => ({
+    id: user?.id ?? null,
+    name: (user?.user_metadata?.full_name as string | undefined) || user?.email || 'You',
+  }), [user]);
+
+  // Changes show at once (optimistic); while any is still on its way, a
+  // reload (e.g. from a realtime event) is held back so it can't undo them.
+  const pending = useRef(0);
+  const reloadWanted = useRef(false);
+
   const reload = useCallback(async () => {
     if (!scope) {
       setThreads(null);
       return;
     }
+    if (pending.current > 0) {
+      reloadWanted.current = true;
+      return;
+    }
     try {
       const pageParam = scope.page_id ? `&page_id=${scope.page_id}` : '';
       const list = await api<CommentThread[]>(`/ycode/api/comments?status=all${pageParam}`);
+      if (pending.current > 0) {
+        reloadWanted.current = true;
+        return;
+      }
       setThreads(scope.component_id ? list.filter((t) => t.component_id === scope.component_id) : list);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load comments');
     }
   }, [scope]);
+
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
 
   useEffect(() => {
     setThreads(null);
@@ -118,8 +143,6 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
   }, [enabled]);
 
   // Live: other people, the AI runner and MCP agents.
-  const reloadRef = useRef(reload);
-  reloadRef.current = reload;
   useEffect(() => {
     if (!enabled) return;
     let cleanup: (() => void) | undefined;
@@ -141,9 +164,37 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
     };
   }, [enabled]);
 
+  /** Applies a change locally now, sends it, and resyncs (or reverts) after. */
+  const mutate = useCallback(async <T,>(local: (threads: CommentThread[]) => CommentThread[], send: () => Promise<T>): Promise<T> => {
+    pending.current += 1;
+    setThreads((prev) => (prev ? local(prev) : prev));
+    try {
+      return await send();
+    } catch (e) {
+      reloadWanted.current = true;
+      setError(e instanceof Error ? e.message : 'Something went wrong');
+      throw e;
+    } finally {
+      pending.current -= 1;
+      if (pending.current === 0 && reloadWanted.current) {
+        reloadWanted.current = false;
+        reloadRef.current();
+      }
+    }
+  }, []);
+
   const createThread = useCallback(async (input: NewThreadInput) => {
     if (!scope) return null;
-    const created = await api<CommentThread>('/ycode/api/comments', {
+    const tempId = `temp-${Date.now()}`;
+    const now = new Date().toISOString();
+    const temp: CommentThread = {
+      id: tempId, parent_id: null, page_id: scope.page_id ?? null, component_id: scope.component_id ?? null,
+      layer_id: input.layerId, layer_snapshot: input.snapshot, body: input.body,
+      author_kind: 'user', author_id: me.id, author_name: me.name, status: 'open', anchor: input.anchor,
+      ai_status: null, ai_error: null, resolved_at: null, resolved_by: null, created_at: now, updated_at: now, replies: [],
+    };
+    setActiveThreadId(tempId);
+    const created = await mutate((list) => [...list, temp], () => api<CommentThread>('/ycode/api/comments', {
       method: 'POST',
       body: JSON.stringify({
         ...scope,
@@ -152,47 +203,72 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
         layer_snapshot: input.snapshot,
         anchor: input.anchor,
       }),
+    })).catch((e) => {
+      setThreads((prev) => prev?.filter((t) => t.id !== tempId) ?? prev);
+      setActiveThreadId((id) => (id === tempId ? null : id));
+      throw e;
     });
-    await reload();
-    return created;
-  }, [scope, reload]);
+    const real = { ...temp, ...created, replies: [] };
+    setThreads((prev) => prev?.map((t) => (t.id === tempId ? real : t)) ?? prev);
+    setActiveThreadId((id) => (id === tempId ? real.id : id));
+    reloadRef.current();
+    return real;
+  }, [scope, me, mutate]);
 
   const reply = useCallback(async (threadId: string, body: string) => {
-    await api('/ycode/api/comments', { method: 'POST', body: JSON.stringify({ parent_id: threadId, body }) });
-    await reload();
-  }, [reload]);
+    const now = new Date().toISOString();
+    const temp = {
+      id: `temp-${Date.now()}`, parent_id: threadId, page_id: null, component_id: null, layer_id: null, layer_snapshot: {},
+      body, author_kind: 'user' as const, author_id: me.id, author_name: me.name, status: 'open' as const, anchor: {},
+      ai_status: null, ai_error: null, resolved_at: null, resolved_by: null, created_at: now, updated_at: now,
+    };
+    reloadWanted.current = true;
+    await mutate(
+      (list) => list.map((t) => (t.id === threadId ? { ...t, status: 'open', replies: [...t.replies, temp] } : t)),
+      () => api('/ycode/api/comments', { method: 'POST', body: JSON.stringify({ parent_id: threadId, body }) }),
+    );
+  }, [me, mutate]);
 
   const setStatus = useCallback(async (threadId: string, status: 'open' | 'resolved') => {
-    await api(`/ycode/api/comments/${threadId}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-    await reload();
-  }, [reload]);
+    await mutate(
+      (list) => list.map((t) => (t.id === threadId ? { ...t, status } : t)),
+      () => api(`/ycode/api/comments/${threadId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    );
+  }, [mutate]);
 
   const moveThread = useCallback(async (threadId: string, to: { layerId: string | null; anchor: CommentAnchor; snapshot?: LayerSnapshot }) => {
-    // Optimistic: the pin stays where it was dropped while the request runs.
-    setThreads((prev) => prev?.map((t) => (t.id === threadId ? { ...t, layer_id: to.layerId, anchor: to.anchor } : t)) ?? prev);
-    try {
-      await api(`/ycode/api/comments/${threadId}`, {
+    await mutate(
+      (list) => list.map((t) => (t.id === threadId
+        ? { ...t, layer_id: to.layerId, anchor: to.anchor, layer_snapshot: to.snapshot ?? t.layer_snapshot } : t)),
+      () => api(`/ycode/api/comments/${threadId}`, {
         method: 'PATCH',
         body: JSON.stringify({ layer_id: to.layerId, anchor: to.anchor, layer_snapshot: to.snapshot }),
-      });
-    } finally {
-      await reload();
-    }
-  }, [reload]);
+      }),
+    );
+  }, [mutate]);
 
   const deleteComment = useCallback(async (commentId: string) => {
-    await api(`/ycode/api/comments/${commentId}`, { method: 'DELETE' });
-    await reload();
-  }, [reload]);
+    setActiveThreadId((id) => (id === commentId ? null : id));
+    await mutate(
+      (list) => list
+        .filter((t) => t.id !== commentId)
+        .map((t) => (t.replies.some((r) => r.id === commentId) ? { ...t, replies: t.replies.filter((r) => r.id !== commentId) } : t)),
+      () => api(`/ycode/api/comments/${commentId}`, { method: 'DELETE' }),
+    );
+  }, [mutate]);
 
   const askAi = useCallback(async (threadIds?: string[]) => {
-    const result = await api<{ queued: number }>('/ycode/api/comments/ai', {
-      method: 'POST',
-      body: JSON.stringify(threadIds?.length ? { thread_ids: threadIds } : { ...scope }),
-    });
-    await reload();
+    const ids = new Set(threadIds ?? []);
+    reloadWanted.current = true;
+    const result = await mutate(
+      (list) => list.map((t) => (t.status === 'open' && (!threadIds?.length || ids.has(t.id)) ? { ...t, ai_status: 'queued' } : t)),
+      () => api<{ queued: number }>('/ycode/api/comments/ai', {
+        method: 'POST',
+        body: JSON.stringify(threadIds?.length ? { thread_ids: threadIds } : { ...scope }),
+      }),
+    );
     return result.queued;
-  }, [scope, reload]);
+  }, [scope, mutate]);
 
   const setAutoAi = useCallback(async (on: boolean) => {
     setAutoAiState(on);
@@ -241,12 +317,6 @@ export function CommentsProvider({ children, enabled }: { children: ReactNode; e
       docs.forEach((d) => d.removeEventListener('keydown', onKey));
     };
   }, [enabled]);
-
-  const user = useAuthStore((s) => s.user);
-  const me = useMemo(() => ({
-    id: user?.id ?? null,
-    name: (user?.user_metadata?.full_name as string | undefined) || user?.email || 'You',
-  }), [user]);
 
   const openThreads = useMemo(() => (threads ?? []).filter((t) => t.status === 'open'), [threads]);
 

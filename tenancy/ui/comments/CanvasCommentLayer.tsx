@@ -24,7 +24,7 @@ import { layerText } from '../../comments/prompt';
 import type { CommentThread } from '../../comments/types';
 import { useComments } from './CommentsContext';
 import { anchorOn, canvasScale, pinPosition, placePopover, toCanvasPoint, type Rect } from './geometry';
-import { Avatar, COMMENT_CURSOR, Composer, PIN_RADIUS, PIN_SIZE } from './parts';
+import { Avatar, COMMENT_CURSOR, Composer, PIN_RADIUS, PIN_SIZE, SURFACE } from './parts';
 import ThreadView, { timeAgo } from './ThreadView';
 
 const CANVAS_SELECTOR = 'iframe[title="Canvas Editor"]';
@@ -105,9 +105,14 @@ function usePinPositions(threads: CommentThread[], active: boolean) {
         : { left: frameRect.left, top: frameRect.top, width: frameRect.width, height: frameRect.height }));
       setPositions((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
-    update();
-    const timer = setInterval(update, 100);
-    return () => clearInterval(timer);
+    // Every frame, so pins stick to their element while scrolling or zooming.
+    let raf = 0;
+    const loop = () => {
+      update();
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+    return () => cancelAnimationFrame(raf);
   }, [threads, active]);
 
   return { frame, positions };
@@ -124,7 +129,7 @@ function Popover({ point, width = 320, children }: { point: { x: number; y: numb
     <div
       ref={ref}
       style={{ left: pos.left, top: pos.top, width }}
-      className="fixed z-[71] rounded-2xl border border-white/10 bg-neutral-900/95 backdrop-blur shadow-2xl text-white animate-in fade-in zoom-in-95 duration-100"
+      className={`fixed z-[71] rounded-xl ${SURFACE} animate-in fade-in zoom-in-95 duration-100`}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {children}
@@ -152,6 +157,15 @@ function Pin({ thread, pos, active, canMove, onOpen, onDrop }: {
   const [hovered, setHovered] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const start = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const dropped = useRef(false);
+
+  // After a drop, the pin stays where it was let go until its new spot is known.
+  useEffect(() => {
+    if (dropped.current) {
+      dropped.current = false;
+      setDrag(null);
+    }
+  }, [pos.x, pos.y]);
 
   const working = thread.ai_status === 'queued' || thread.ai_status === 'working';
   const resolved = thread.status === 'resolved';
@@ -181,8 +195,15 @@ function Pin({ thread, pos, active, canMove, onOpen, onDrop }: {
         const s = start.current;
         start.current = null;
         if (s?.moved) {
-          setDrag(null);
+          dropped.current = true;
           onDrop(e.clientX, e.clientY);
+          // Dropped where it already was: nothing will move, so let go now.
+          setTimeout(() => {
+            if (dropped.current) {
+              dropped.current = false;
+              setDrag(null);
+            }
+          }, 300);
         } else {
           onOpen();
         }
@@ -192,22 +213,22 @@ function Pin({ thread, pos, active, canMove, onOpen, onDrop }: {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{ left: at.x, top: at.y, borderRadius: expanded ? '16px 16px 16px 2px' : PIN_RADIUS }}
-      className={`fixed -translate-y-full select-none bg-white shadow-[0_2px_10px_rgba(0,0,0,0.35)] transition-[border-radius,box-shadow] duration-150
-        ${expanded ? 'z-[72] w-64 p-2.5' : 'z-[70] p-1'}
-        ${active ? 'ring-2 ring-blue-500' : ''} ${drag ? 'cursor-grabbing shadow-xl' : canMove ? 'cursor-pointer' : 'cursor-pointer'}
+      className={`fixed -translate-y-full select-none shadow-[0_2px_10px_rgba(0,0,0,0.35)] transition-[border-radius,box-shadow] duration-150
+        ${expanded ? `z-[72] w-64 p-2.5 ${SURFACE}` : 'z-[70] p-1 bg-white'}
+        ${active ? 'ring-2 ring-primary' : ''} ${drag ? 'cursor-grabbing shadow-xl' : canMove ? 'cursor-pointer' : 'cursor-pointer'}
         ${resolved && !expanded ? 'opacity-60' : ''}`}
     >
       {expanded ? (
         <div className="flex gap-2.5 animate-in fade-in duration-100">
           <Avatar name={thread.author_name} ai={thread.author_kind === 'ai'} />
-          <div className="min-w-0 flex-1 text-neutral-900">
+          <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-1.5">
-              <span className="truncate text-[12px] font-semibold">{thread.author_name.split('@')[0]}</span>
-              <span className="shrink-0 text-[11px] text-neutral-400">{timeAgo(thread.created_at)}</span>
+              <span className="truncate text-xs font-medium text-foreground">{thread.author_name.split('@')[0]}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(thread.created_at)}</span>
             </div>
-            <p className="mt-0.5 text-[12px] leading-[18px] line-clamp-2 break-words">{thread.body}</p>
+            <p className="mt-0.5 text-xs leading-[18px] text-foreground/90 line-clamp-2 break-words">{thread.body}</p>
             {(thread.replies.length > 0 || working || resolved) && (
-              <p className="mt-1 text-[11px] text-neutral-500">
+              <p className="mt-1 text-[11px] text-muted-foreground">
                 {working ? 'AI is working on it…'
                   : resolved ? 'Resolved'
                     : `${thread.replies.length} ${thread.replies.length === 1 ? 'reply' : 'replies'}${lastReply ? ` · ${lastReply.author_kind === 'ai' ? 'AI' : lastReply.author_name.split('@')[0]}` : ''}`}
@@ -218,9 +239,9 @@ function Pin({ thread, pos, active, canMove, onOpen, onDrop }: {
       ) : (
         <div className="relative">
           <Avatar name={thread.author_name} ai={thread.author_kind === 'ai'} />
-          {working && <span className="absolute -inset-[3px] rounded-full border-2 border-violet-500 border-t-transparent animate-spin" />}
+          {working && <span className="absolute -inset-[3px] rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />}
           {thread.replies.length > 0 && !working && (
-            <span className="absolute -top-2.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-neutral-900 border border-white text-[9px] font-semibold leading-[14px] text-white text-center">
+            <span className="absolute -top-2.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-primary border border-white text-[9px] font-semibold leading-[14px] text-white text-center">
               {thread.replies.length + 1}
             </span>
           )}
@@ -250,7 +271,6 @@ export default function CanvasCommentLayer() {
   const [hover, setHover] = useState<Rect | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -272,22 +292,16 @@ export default function CanvasCommentLayer() {
     setError(null);
   };
 
-  const submit = async () => {
+  // The pin and thread appear at once; the request runs in the background.
+  const submit = () => {
     if (!draft || !text.trim()) return;
-    setSending(true);
-    setError(null);
-    try {
-      const layerId = draft.layerId && draft.layerId !== 'body' ? draft.layerId : null;
-      const created = await createThread({
-        body: text.trim(), layerId, snapshot: snapshotOf(layers(), layerId), anchor: draft.anchor,
-      });
-      cancelDraft();
-      if (created) setActiveThreadId(created.id);
-    } catch (e) {
+    const layerId = draft.layerId && draft.layerId !== 'body' ? draft.layerId : null;
+    const input = { body: text.trim(), layerId, snapshot: snapshotOf(layers(), layerId), anchor: draft.anchor };
+    cancelDraft();
+    createThread(input).catch((e) => {
       setError(e instanceof Error ? e.message : 'Could not send');
-    } finally {
-      setSending(false);
-    }
+      setTimeout(() => setError(null), 4000);
+    });
   };
 
   const dropPin = (thread: CommentThread, clientX: number, clientY: number) => {
@@ -327,7 +341,7 @@ export default function CanvasCommentLayer() {
 
       {commentMode && hover && !draft && !activeThreadId && (
         <div
-          className="fixed z-[69] pointer-events-none rounded-[2px] outline outline-1 outline-blue-500/60"
+          className="fixed z-[69] pointer-events-none rounded-[2px] outline outline-1 outline-primary/60"
           style={{ left: hover.left, top: hover.top, width: hover.width, height: hover.height }}
         />
       )}
@@ -354,7 +368,7 @@ export default function CanvasCommentLayer() {
       {draft && (
         <>
           <div
-            className="fixed z-[70] -translate-y-full p-1 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.35)] ring-2 ring-blue-500 pointer-events-none animate-in zoom-in-50 duration-150"
+            className="fixed z-[70] -translate-y-full p-1 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.35)] ring-2 ring-primary pointer-events-none animate-in zoom-in-50 duration-150"
             style={{ left: draft.point.x, top: draft.point.y, borderRadius: PIN_RADIUS, transformOrigin: 'bottom left' }}
           >
             <Avatar name={me.name} />
@@ -365,12 +379,18 @@ export default function CanvasCommentLayer() {
                 autoFocus value={text}
                 onChange={setText}
                 onSubmit={submit} onCancel={cancelDraft}
-                placeholder="Add a comment" sending={sending}
+                placeholder="Add a comment"
               />
-              {error && <p className="px-1 pt-1.5 text-[11px] text-red-400">{error}</p>}
+
             </div>
           </Popover>
         </>
+      )}
+
+      {error && !draft && (
+        <div className={`fixed bottom-16 left-1/2 -translate-x-1/2 z-[73] rounded-lg ${SURFACE} px-3 py-2 text-xs text-destructive`}>
+          {error}
+        </div>
       )}
 
       {/* Open thread */}

@@ -5,15 +5,19 @@
  * the conversation with avatars, and a reply composer at the bottom.
  */
 
-import { Check, CheckCircle2, Copy, Crosshair, MoreHorizontal, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import Icon from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
 
 import { aiPromptForThread } from '../../comments/prompt';
 import type { CommentThread } from '../../comments/types';
 import { useComments } from './CommentsContext';
-import { Avatar, Composer } from './parts';
+import { Avatar, Composer, MENU_Z } from './parts';
 
 export function timeAgo(iso: string): string {
   const seconds = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -30,29 +34,29 @@ export function timeAgo(iso: string): string {
 export function AiStatusBadge({ thread }: { thread: CommentThread }) {
   if (thread.ai_status === 'queued' || thread.ai_status === 'working') {
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] text-violet-300">
+      <span className="inline-flex items-center gap-1 text-[11px] text-purple-300">
         <Spinner className="size-3" /> {thread.ai_status === 'queued' ? 'AI queued' : 'AI working…'}
       </span>
     );
   }
   if (thread.ai_status === 'failed') {
-    return <span className="text-[11px] text-red-400" title={thread.ai_error ?? undefined}>AI failed</span>;
+    return <span className="text-[11px] text-destructive" title={thread.ai_error ?? undefined}>AI failed</span>;
   }
   return null;
 }
 
-function IconButton({ label, onClick, disabled, active, children }: {
+function HeaderButton({ label, onClick, disabled, active, children }: {
   label: string; onClick: () => void; disabled?: boolean; active?: boolean; children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button" onClick={onClick}
+    <Button
+      type="button" variant="ghost"
+      size="icon-xs" onClick={onClick}
       disabled={disabled} title={label}
-      aria-label={label}
-      className={`flex size-7 items-center justify-center rounded-md transition hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent ${active ? 'text-green-400' : 'text-white/60 hover:text-white'}`}
+      aria-label={label} className={active ? 'text-green-400 hover:text-green-300' : undefined}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -63,140 +67,124 @@ export default function ThreadView({ thread, onSelectElement, onClose }: {
 }) {
   const { reply, setStatus, askAi, agentAvailable, deleteComment, me } = useComments();
   const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' });
   }, [thread.replies.length]);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [menuOpen]);
-
-  const run = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
+  // Changes show at once; the request runs in the background.
+  const run = (fn: () => Promise<unknown>) => {
     setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong');
-    } finally {
-      setBusy(false);
-    }
+    fn().catch((e) => setError(e instanceof Error ? e.message : 'Something went wrong'));
   };
 
-  const send = () => draft.trim() && run(async () => {
-    await reply(thread.id, draft.trim());
+  const send = () => {
+    const body = draft.trim();
+    if (!body || thread.id.startsWith('temp-')) return;
     setDraft('');
-  });
+    run(() => reply(thread.id, body));
+  };
 
   const aiBusy = thread.ai_status === 'queued' || thread.ai_status === 'working';
   const resolved = thread.status === 'resolved';
   const mine = !!me.id && thread.author_id === me.id;
+  const saving = thread.id.startsWith('temp-');
 
   return (
     <div className="flex flex-col">
       {/* Header */}
-      <div className="flex items-center gap-1 px-2 pt-2 pb-1">
-        <button
-          type="button" onClick={onSelectElement}
+      <div className="flex items-center gap-0.5 px-2 pt-2 pb-1">
+        <Button
+          type="button" variant="ghost"
+          size="xs" onClick={onSelectElement}
           disabled={!onSelectElement || !thread.layer_id}
-          className="flex items-center gap-1.5 min-w-0 flex-1 rounded-md px-1.5 py-1 text-[11px] text-white/50 hover:bg-white/5 hover:text-white text-left disabled:hover:bg-transparent disabled:hover:text-white/50"
+          className="min-w-0 flex-1 justify-start disabled:opacity-100"
           title={thread.layer_id ? 'Select this element' : undefined}
         >
-          <Crosshair className="size-3.5 shrink-0" />
+          <Icon name="crosshair" />
           <span className="truncate">
             {thread.layer_snapshot?.name || (thread.layer_id ? 'Element' : 'Whole page')}
             {thread.layer_snapshot?.text ? ` · “${thread.layer_snapshot.text.slice(0, 32)}”` : ''}
           </span>
-        </button>
+        </Button>
         {agentAvailable && !resolved && (
-          <IconButton
-            label="Ask AI to fix this" disabled={busy || aiBusy}
+          <HeaderButton
+            label="Ask AI to fix this" disabled={aiBusy || saving}
             onClick={() => run(() => askAi([thread.id]))}
           >
-            {aiBusy ? <Spinner className="size-3.5" /> : <Sparkles className="size-4" />}
-          </IconButton>
+            {aiBusy ? <Spinner className="size-3" /> : <Icon name="sparkles" />}
+          </HeaderButton>
         )}
-        <div ref={menuRef} className="relative">
-          <IconButton label="More" onClick={() => setMenuOpen((o) => !o)}>
-            <MoreHorizontal className="size-4" />
-          </IconButton>
-          {menuOpen && (
-            <div className="absolute right-0 top-8 z-10 w-48 rounded-lg border border-white/10 bg-neutral-800 p-1 text-xs shadow-xl">
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-white/10"
-                onClick={async () => {
-                  setMenuOpen(false);
-                  await navigator.clipboard.writeText(aiPromptForThread(thread));
-                  setNote('Copied for AI');
-                  setTimeout(() => setNote(null), 1500);
-                }}
-              >
-                <Copy className="size-3.5" /> Copy for AI
-              </button>
-              {resolved && (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-white/10"
-                  onClick={() => { setMenuOpen(false); run(() => setStatus(thread.id, 'open')); }}
-                >
-                  <RotateCcw className="size-3.5" /> Reopen
-                </button>
-              )}
-              {mine && (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-red-400 hover:bg-red-500/10"
-                  onClick={() => { setMenuOpen(false); run(async () => { await deleteComment(thread.id); onClose?.(); }); }}
-                >
-                  <Trash2 className="size-3.5" /> Delete thread
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <IconButton
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button" variant="ghost"
+              size="icon-xs" aria-label="More"
+              title="More"
+            >
+              <Icon name="dotsHorizontal" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={`${MENU_Z} w-44`}>
+            <DropdownMenuItem
+              onSelect={async () => {
+                await navigator.clipboard.writeText(aiPromptForThread(thread));
+                setNote('Copied for AI');
+                setTimeout(() => setNote(null), 1500);
+              }}
+            >
+              <Icon name="copy" /> Copy for AI
+            </DropdownMenuItem>
+            {resolved && (
+              <DropdownMenuItem onSelect={() => run(() => setStatus(thread.id, 'open'))}>
+                <Icon name="refresh" /> Reopen
+              </DropdownMenuItem>
+            )}
+            {mine && !saving && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => { onClose?.(); run(() => deleteComment(thread.id)); }}>
+                  <Icon name="trash" /> Delete thread
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <HeaderButton
           label={resolved ? 'Reopen' : 'Resolve'} active={resolved}
-          disabled={busy}
-          onClick={() => run(async () => {
-            await setStatus(thread.id, resolved ? 'open' : 'resolved');
+          disabled={saving}
+          onClick={() => {
             if (!resolved) onClose?.();
-          })}
+            run(() => setStatus(thread.id, resolved ? 'open' : 'resolved'));
+          }}
         >
-          {resolved ? <CheckCircle2 className="size-4" /> : <Check className="size-4" />}
-        </IconButton>
+          <Icon name={resolved ? 'check-circle' : 'check'} />
+        </HeaderButton>
         {onClose && (
-          <IconButton label="Close" onClick={onClose}>
-            <X className="size-4" />
-          </IconButton>
+          <HeaderButton label="Close" onClick={onClose}>
+            <Icon name="x" />
+          </HeaderButton>
         )}
       </div>
 
       {/* Conversation */}
       <div className="flex flex-col gap-3 px-3 py-2 max-h-[45vh] overflow-y-auto">
         {[thread, ...thread.replies].map((c) => (
-          <div key={c.id} className="flex gap-2.5">
+          <div key={c.id} className={`flex gap-2.5 ${c.id.startsWith('temp-') ? 'opacity-60' : ''}`}>
             <Avatar name={c.author_name} ai={c.author_kind === 'ai'} />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-2">
-                <span className="truncate text-[12px] font-semibold text-white">
+                <span className="truncate text-xs font-medium text-foreground">
                   {c.author_kind === 'ai' ? 'AI' : c.author_name.split('@')[0]}
                 </span>
-                <span className="shrink-0 text-[11px] text-white/35">{timeAgo(c.created_at)}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {c.id.startsWith('temp-') ? 'Sending…' : timeAgo(c.created_at)}
+                </span>
               </div>
-              <p className="mt-0.5 text-[13px] leading-5 text-white/90 whitespace-pre-wrap break-words">{c.body}</p>
+              <p className="mt-0.5 text-xs leading-5 text-foreground/90 whitespace-pre-wrap break-words">{c.body}</p>
             </div>
           </div>
         ))}
@@ -205,18 +193,16 @@ export default function ThreadView({ thread, onSelectElement, onClose }: {
       </div>
 
       {/* Reply */}
-      <div className="flex items-end gap-2 border-t border-white/10 px-3 py-2.5">
+      <div className="flex items-end gap-2 border-t border-border px-3 py-2.5">
         <Avatar name={me.name} />
-        <div className="flex-1">
-          <Composer
-            value={draft} onChange={setDraft}
-            onSubmit={send} placeholder="Reply"
-            sending={busy && !!draft.trim()}
-          />
-        </div>
+        <Composer
+          value={draft} onChange={setDraft}
+          onSubmit={send} placeholder="Reply"
+          className="flex-1"
+        />
       </div>
       {(error || note) && (
-        <p className={`px-3 pb-2 text-[11px] ${error ? 'text-red-400' : 'text-green-400'}`}>{error ?? note}</p>
+        <p className={`px-3 pb-2 text-[11px] ${error ? 'text-destructive' : 'text-green-400'}`}>{error ?? note}</p>
       )}
     </div>
   );
