@@ -30,6 +30,9 @@
       "@/lib/supabase-browser": [
         "./tenancy/supabase-browser"
       ],
+      "@/lib/mcp/broadcast": [
+        "./tenancy/mcp-broadcast"
+      ],
       "@/*": [
         "./*"
       ]

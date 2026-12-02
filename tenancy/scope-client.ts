@@ -12,7 +12,7 @@
 
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
-import { tenantIdOfUser } from './tenant-id';
+import { channelPrefix, tenantIdOfUser } from './tenant-id';
 
 // ---------------------------------------------------------------- storage
 
@@ -109,6 +109,18 @@ export function scopeStorage(client: SupabaseClient, tenantId: string): void {
     },
   });
   Object.defineProperty(client, 'storage', { value: scoped, configurable: true });
+}
+
+// ---------------------------------------------------------------- realtime
+
+/** Server-side broadcasts (MCP edits) use the same channel names as the browser. */
+export function scopeRealtime(client: SupabaseClient, tenantId: string): void {
+  const original = client.channel.bind(client);
+  const prefix = channelPrefix(tenantId);
+  Object.defineProperty(client, 'channel', {
+    value: (name: string, opts?: Parameters<SupabaseClient['channel']>[1]) => original(`${prefix}${name}`, opts),
+    configurable: true,
+  });
 }
 
 // -------------------------------------------------------------- auth admin

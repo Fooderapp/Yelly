@@ -22,7 +22,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import * as base from '../lib/supabase-server';
 import { withLimit } from '../lib/supabase-limiter';
-import { emptyBuildClient, scopeAuthAdmin, scopeStorage } from './scope-client';
+import { emptyBuildClient, scopeAuthAdmin, scopeRealtime, scopeStorage } from './scope-client';
 import { isTenantId, TENANT_HEADER } from './tenant-id';
 
 export {
@@ -40,6 +40,9 @@ export {
 const PLATFORM_PATH_PREFIXES = [
   '/ycode/api/setup/',
   '/ycode/api/platform/',
+  // RFC 7591 client registration: anonymous, writes only the shared
+  // mcp_oauth_clients table.
+  '/ycode/api/oauth/register',
 ];
 
 async function readRequestHeader(name: string): Promise<string | null> {
@@ -96,6 +99,7 @@ export async function getTenantSupabaseAdmin(tenantId: string): Promise<Supabase
 
   scopeStorage(client, tenantId);
   scopeAuthAdmin(client, tenantId);
+  scopeRealtime(client, tenantId);
 
   // Bounded: one entry per active tenant per credential set.
   if (clientCache().size > 500) clientCache().clear();

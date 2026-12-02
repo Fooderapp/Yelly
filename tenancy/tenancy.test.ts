@@ -180,7 +180,7 @@ describe('proxy hooks', () => {
   });
 
   it('closes whole-database and tenant-less routes', () => {
-    for (const path of ['/ycode/api/project/import', '/ycode/api/devtools/reset-db', '/ycode/api/v1/pages', '/ycode/mcp/abc']) {
+    for (const path of ['/ycode/api/project/import', '/ycode/api/devtools/reset-db', '/ycode/api/v1/pages']) {
       assert.equal(prepareTenancy(req(path, { method: 'POST' }))?.status, 404, path);
     }
   });
@@ -268,6 +268,8 @@ describe('platform console helpers', () => {
   it('lets the platform pages through', async () => {
     assert.equal(prepareTenancy(new NextRequest(new URL('/platform', 'https://app.yelly.hu'))), null);
     assert.equal(prepareTenancy(new NextRequest(new URL('/no-workspace', 'https://app.yelly.hu'))), null);
+    assert.equal(prepareTenancy(new NextRequest(new URL('/.well-known/oauth-authorization-server', 'https://app.yelly.hu'))), null);
+    assert.equal(prepareTenancy(new NextRequest(new URL('/.well-known/oauth-protected-resource/ycode/mcp', 'https://app.yelly.hu'))), null);
   });
 });
 
@@ -282,5 +284,71 @@ describe('tenancy SQL', () => {
     }
     // The old offender, kept out on purpose:
     assert.doesNotMatch(sql, /DELETE FROM yelly_id_map\s*;/);
+  });
+});
+
+describe('MCP credential lookup', () => {
+  const req = (path: string, init?: ConstructorParameters<typeof NextRequest>[1]) =>
+    new NextRequest(new URL(path, 'https://app.yelly.hu'), init);
+
+  it('takes the token from the URL or the Bearer header', async () => {
+    const { credentialLookup } = await import('./proxy-mcp');
+    assert.deepEqual(await credentialLookup(req('/ycode/mcp/ymc_abc', { method: 'POST' })),
+      { table: 'mcp_tokens', column: 'token', value: 'ymc_abc' });
+    assert.deepEqual(await credentialLookup(req('/ycode/mcp', { method: 'POST', headers: { authorization: 'Bearer ymo_xyz' } })),
+      { table: 'mcp_tokens', column: 'token', value: 'ymo_xyz' });
+    assert.equal(await credentialLookup(req('/ycode/mcp', { method: 'POST' })), null);
+    assert.equal(await credentialLookup(req('/ycode/api/pages')), null);
+  });
+
+  it('reads the code or hashed refresh token from the token request and leaves the body for the route', async () => {
+    const { credentialLookup } = await import('./proxy-mcp');
+    const codeReq = req('/ycode/api/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=authorization_code&code=c123&code_verifier=v',
+    });
+    assert.deepEqual(await credentialLookup(codeReq), { table: 'mcp_oauth_codes', column: 'code', value: 'c123' });
+    assert.match(await codeReq.text(), /grant_type=authorization_code/);
+
+    const refresh = await credentialLookup(req('/ycode/api/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'ymr_1' }),
+    }));
+    assert.equal(refresh?.column, 'refresh_token_hash');
+    assert.match(refresh?.value ?? '', /^[0-9a-f]{64}$/);
+  });
+});
+
+describe('server realtime channels', () => {
+  it('match the browser namespace', async () => {
+    const { scopeRealtime } = await import('./scope-client');
+    const { channelPrefix } = await import('./tenant-id');
+    const names: string[] = [];
+    const client = { channel: (name: string) => { names.push(name); return {}; } } as never;
+    scopeRealtime(client, A);
+    (client as { channel(n: string): unknown }).channel('pages:updates');
+    assert.deepEqual(names, [`${channelPrefix(A)}pages:updates`]);
+  });
+});
+
+describe('MCP broadcast cache', () => {
+  it('keeps one channel per tenant for the same name', async () => {
+    const { broadcastTenant } = await import('./mcp-broadcast-cache');
+    const cache = (globalThis as unknown as { __mcpBroadcastChannels: Map<string, string> }).__mcpBroadcastChannels;
+    broadcastTenant.run(A, () => cache.set('pages:updates', 'alpha-channel'));
+    broadcastTenant.run(B, () => cache.set('pages:updates', 'beta-channel'));
+    assert.equal(broadcastTenant.run(A, () => cache.get('pages:updates')), 'alpha-channel');
+    assert.equal(broadcastTenant.run(B, () => cache.get('pages:updates')), 'beta-channel');
+    broadcastTenant.run(A, () => cache.delete('pages:updates'));
+    assert.equal(broadcastTenant.run(B, () => cache.has('pages:updates')), true);
+  });
+
+  it('wraps every broadcast function upstream exports', async () => {
+    const overlay = await import('./mcp-broadcast');
+    const upstream = await import('../lib/mcp/broadcast');
+    const fns = (m: object) => Object.entries(m).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
+    assert.deepEqual(fns(overlay), fns(upstream), 'lib/mcp/broadcast.ts changed: update tenancy/mcp-broadcast.ts');
   });
 });

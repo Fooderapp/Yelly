@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { PrimaryDomainProvider } from '@/hooks/use-primary-domain';
 import { getRequestOrigin } from '@/lib/url-utils';
 import YCodeLayoutClient from './YCodeLayoutClient';
+import AgentLauncher from '@/tenancy/ui/AgentLauncher';
 
 /**
  * Ycode Editor Layout (Server Component)
@@ -26,6 +27,7 @@ export default async function YCodeLayout({ children }: { children: React.ReactN
   return (
     <PrimaryDomainProvider value={primaryDomain}>
       <YCodeLayoutClient>{children}</YCodeLayoutClient>
+      <AgentLauncher />
     </PrimaryDomainProvider>
   );
 }

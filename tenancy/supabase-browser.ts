@@ -11,16 +11,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import * as base from '../lib/supabase-browser';
+import { channelPrefix } from './tenant-id';
+
+export { channelPrefix };
 
 export { resetBrowserClient } from '../lib/supabase-browser';
 
 const scoped = new WeakMap<SupabaseClient, SupabaseClient>();
-
-/** Channel namespace for a user; users without a workspace share nothing. */
-export function channelPrefix(tenantId: string | null | undefined, userId: string | null | undefined): string {
-  if (tenantId) return `t:${tenantId}:`;
-  return `u:${userId ?? 'anon'}:`;
-}
 
 async function scope(client: SupabaseClient | null): Promise<SupabaseClient | null> {
   if (!client) return null;

@@ -17,7 +17,8 @@ files are otherwise untouched, so new Ycode releases can be merged.
 | Server code | `@/lib/supabase-server` is mapped to an overlay whose `getSupabaseAdmin()` returns a client that sends the tenant header; with no tenant it returns null | `supabase-server.ts` |
 | Storage files | Every object path gets the tenant id as its first folder | `scope-client.ts` |
 | Users and invites | Auth admin calls only see and change users of the tenant | `scope-client.ts` |
-| Live collaboration | Realtime channel names get the tenant id in front | `supabase-browser.ts` |
+| Live collaboration | Realtime channel names get the tenant id in front, in the browser and on the server | `supabase-browser.ts`, `scope-client.ts`, `mcp-broadcast.ts` |
+| MCP (AI clients) | The token, OAuth code or refresh token is looked up to find its tenant; the route then validates it again inside that tenant | `proxy-mcp.ts` |
 
 A signed-in user's browser token carries the tenant in `app_metadata`, and the
 database takes the tenant from there for `authenticated` requests, so a user
@@ -25,7 +26,12 @@ can never pick another tenant with a header.
 
 Closed for now (they work on the whole database, or have no signed-in user):
 `.ycode` project import/export, devtools, template apply, the public v1 API,
-MCP, and serving published sites from this app. Published sites go to the
+and serving published sites from this app.
+
+The "Build with AI" launcher (`ui/AgentLauncher.tsx`, one line in
+`app/(builder)/ycode/layout.tsx`) opens once for every new user and stays in
+the corner of the editor: the connector URL for Claude.ai / ChatGPT, a
+private URL for Cursor / Claude Code, and starter prompts. Published sites go to the
 customer's own hosting through the static export.
 
 ## First deployment

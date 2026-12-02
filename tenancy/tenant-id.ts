@@ -16,3 +16,14 @@ export function tenantIdOfUser(user: { app_metadata?: Record<string, unknown> } 
   const value = user?.app_metadata?.tenant_id;
   return isTenantId(value) ? value : null;
 }
+
+/**
+ * Realtime channel namespace. Browser (supabase-browser.ts) and server
+ * (scope-client.ts) clients must agree, so live updates sent by the server
+ * (MCP edits) reach the tenant's open editors. Users without a workspace
+ * share nothing.
+ */
+export function channelPrefix(tenantId: string | null | undefined, userId?: string | null): string {
+  if (tenantId) return `t:${tenantId}:`;
+  return `u:${userId ?? 'anon'}:`;
+}

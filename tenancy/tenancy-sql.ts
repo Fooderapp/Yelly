@@ -167,6 +167,16 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO tenant_scoped', t.relname);
     n := n + 1;
   END LOOP;
+  -- MCP OAuth client registrations are shared by all tenants (RFC 7591
+  -- registration is anonymous). Tenants may read and register them, but not
+  -- delete: upstream's orphan cleanup would otherwise remove clients that
+  -- only other tenants' tokens use.
+  IF to_regclass('public.mcp_oauth_clients') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT, INSERT ON public.mcp_oauth_clients TO tenant_scoped';
+    EXECUTE 'DROP POLICY IF EXISTS yelly_tenant_access ON public.mcp_oauth_clients';
+    EXECUTE 'CREATE POLICY yelly_tenant_access ON public.mcp_oauth_clients AS PERMISSIVE '
+      'FOR ALL TO tenant_scoped USING (true) WITH CHECK (true)';
+  END IF;
   EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO tenant_scoped';
   EXECUTE 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO tenant_scoped';
   -- ...except the platform-level ones.

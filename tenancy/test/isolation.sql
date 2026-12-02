@@ -138,4 +138,17 @@ INSERT INTO added_by_upstream (note) VALUES ('alpha');
 DO $$ BEGIN ASSERT (SELECT tenant_id FROM added_by_upstream) = current_setting('yelly.a')::uuid, 'new table not scoped'; END $$;
 COMMIT;
 
+\echo 11. MCP OAuth clients are shared: tenants can read and register, not delete
+BEGIN; SELECT pg_temp.req('service_role', NULL);
+INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris) VALUES ('shared-client', 'Claude', ARRAY['https://claude.ai/cb']);
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ DECLARE n int; BEGIN
+  ASSERT EXISTS (SELECT 1 FROM mcp_oauth_clients WHERE client_id = 'shared-client'), 'tenant cannot read shared client';
+  INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris) VALUES ('alpha-client', 'Cursor', ARRAY[]::text[]);
+  BEGIN DELETE FROM mcp_oauth_clients WHERE client_id = 'shared-client'; RAISE EXCEPTION 'tenant deleted a shared client';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;
+
 \echo ALL TENANT ISOLATION CHECKS PASSED

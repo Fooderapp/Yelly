@@ -17,6 +17,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { getSupabaseConfig } from '@/lib/supabase-server';
 
+import { attachCredentialTenant } from './proxy-mcp';
+
 import { TENANT_HEADER, tenantIdOfUser } from './tenant-id';
 
 /**
@@ -27,9 +29,6 @@ import { TENANT_HEADER, tenantIdOfUser } from './tenant-id';
  */
 const CLOSED_PREFIXES = [
   '/ycode/api/v1/', // public REST API (API keys)
-  '/ycode/mcp', // MCP endpoints (tokens)
-  '/ycode/api/oauth/', // MCP OAuth
-  '/ycode/oauth/',
   '/api/airtable-webhook',
   '/dynamic',
   '/_dynamic',
@@ -54,7 +53,8 @@ function isSitePage(pathname: string): boolean {
     && !YELLY_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`))
     && !pathname.startsWith('/_next')
     && !pathname.startsWith('/api')
-    && !pathname.startsWith('/a/'); // asset proxy, used by the builder canvas
+    && !pathname.startsWith('/a/') // asset proxy, used by the builder canvas
+    && !pathname.startsWith('/.well-known/'); // MCP OAuth discovery
 }
 
 export function prepareTenancy(request: NextRequest): NextResponse | null {
@@ -124,6 +124,11 @@ async function getSessionUser(request: NextRequest) {
 /** Builder pages that work without a workspace. */
 const NO_WORKSPACE_OK = ['/ycode/welcome', '/ycode/accept-invite', '/ycode/oauth', '/ycode/devtools'];
 
+/** The MCP OAuth consent page reads the tenant's settings. */
+function isOAuthConsentPage(pathname: string): boolean {
+  return pathname.startsWith('/ycode/oauth/');
+}
+
 function isBuilderPage(request: NextRequest): boolean {
   const { pathname } = request.nextUrl;
   return request.method === 'GET'
@@ -137,6 +142,8 @@ function isBuilderPage(request: NextRequest): boolean {
  * Session-dependent tenancy steps, run once per request after
  * `prepareTenancy()`:
  *
+ * - MCP and OAuth token requests get the tenant of their credential
+ *   (proxy-mcp.ts).
  * - Member management lives under /ycode/api/auth/, which upstream exempts
  *   from the session check (sign-in callbacks need that). A signed-in user's
  *   tenant is attached there, so the member list, invites and role changes
@@ -149,7 +156,11 @@ export async function applySessionTenancy(
   request: NextRequest,
   isPlatformAdmin: (email: string | undefined) => boolean,
 ): Promise<NextResponse | null> {
-  const isAuthRoute = request.nextUrl.pathname.startsWith('/ycode/api/auth/');
+  // MCP and OAuth token requests carry a credential, not a session.
+  await attachCredentialTenant(request);
+
+  const isAuthRoute = request.nextUrl.pathname.startsWith('/ycode/api/auth/')
+    || isOAuthConsentPage(request.nextUrl.pathname);
   if (!isAuthRoute && !isBuilderPage(request)) return null;
 
   const user = await getSessionUser(request);
