@@ -33,6 +33,9 @@
       "@/lib/mcp/broadcast": [
         "./tenancy/mcp-broadcast"
       ],
+      "@/lib/services/webhookService": [
+        "./tenancy/webhook-service"
+      ],
       "@/*": [
         "./*"
       ]

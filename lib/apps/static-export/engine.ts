@@ -102,7 +102,12 @@ async function resolvePageOgImage(page: Page): Promise<string | null> {
   }
 }
 
-export async function exportSite(presetJobId?: string): Promise<ExportJob> {
+export interface ExportSiteOptions {
+  /** Write to these targets instead of the ones in the export config. */
+  writers?: Writer[]
+}
+
+export async function exportSite(presetJobId?: string, options: ExportSiteOptions = {}): Promise<ExportJob> {
   const jobId = presetJobId ?? randomUUID()
   const job: ExportJob = {
     id: jobId,
@@ -119,7 +124,7 @@ export async function exportSite(presetJobId?: string): Promise<ExportJob> {
   try {
     const config = await getExportConfig()
 
-    if (config.outputTargets.length === 0) {
+    if (!options.writers && config.outputTargets.length === 0) {
       throw new Error('No output target selected — pick at least one of: local, S3, GitHub')
     }
 
@@ -328,8 +333,8 @@ export async function exportSite(presetJobId?: string): Promise<ExportJob> {
     }
 
     // ---- Flush to every configured target -------------------------------
-    const writers: Writer[] = []
-    for (const target of config.outputTargets) {
+    const writers: Writer[] = options.writers ? [...options.writers] : []
+    for (const target of options.writers ? [] : config.outputTargets) {
       if (target === 'local') writers.push(createLocalWriter(config))
       else if (target === 's3') writers.push(await createS3Writer(config))
       else if (target === 'github') writers.push(await createGithubWriter(config))

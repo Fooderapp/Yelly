@@ -1,0 +1,15 @@
+# Yelly sites Worker. Deploy with:  npx wrangler deploy
+name = "yelly-sites"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "SITES"
+bucket_name = "yelly-sites"
+
+# Every subdomain of the sites domain is a published site.
+# Replace yellysites.hu with your YELLY_SITES_DOMAIN.
+routes = [
+  { pattern = "*.yellysites.hu/*", zone_name = "yellysites.hu" },
+]

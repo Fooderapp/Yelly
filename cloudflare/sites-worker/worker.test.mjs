@@ -1,0 +1,52 @@
+/* global Request */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { candidates } from './paths.js';
+import worker from './worker.js';
+
+test('clean URLs map to index files', () => {
+  assert.deepEqual(candidates('/'), ['index.html']);
+  assert.deepEqual(candidates('/about'), ['about', 'about/index.html', 'about.html']);
+  assert.deepEqual(candidates('/blog/'), ['blog/index.html']);
+  assert.deepEqual(candidates('/a/abc/logo.png'), ['a/abc/logo.png', 'a/abc/logo.png/index.html', 'a/abc/logo.png.html']);
+});
+
+test('refuses traversal and the manifest', () => {
+  assert.deepEqual(candidates('/../other/index.html'), []);
+  assert.deepEqual(candidates('/%2e%2e/x'), []);
+  assert.deepEqual(candidates('/_manifest.json'), []);
+});
+
+function fakeBucket(objects) {
+  return {
+    async get(key) {
+      if (!(key in objects)) return null;
+      const body = objects[key];
+      return {
+        body,
+        httpEtag: '"e"',
+        writeHttpMetadata(h) { h.set('content-type', key.endsWith('.json') ? 'application/json' : 'text/html'); },
+        async json() { return JSON.parse(body); },
+      };
+    },
+  };
+}
+
+test('serves the site of the hostname, and only that site', async () => {
+  const env = { SITES: fakeBucket({
+    'hosts/alpha.yellysites.hu': JSON.stringify({ tenantId: 'A' }),
+    'hosts/beta.yellysites.hu': JSON.stringify({ tenantId: 'B' }),
+    'sites/A/index.html': 'alpha home',
+    'sites/A/about/index.html': 'alpha about',
+    'sites/B/index.html': 'beta home',
+  }) };
+  const get = async (url) => worker.fetch(new Request(url), env);
+
+  assert.equal(await (await get('https://alpha.yellysites.hu/')).text(), 'alpha home');
+  assert.equal(await (await get('https://alpha.yellysites.hu/about')).text(), 'alpha about');
+  assert.equal(await (await get('https://beta.yellysites.hu/')).text(), 'beta home');
+  assert.equal((await get('https://beta.yellysites.hu/about')).status, 404);
+  assert.equal((await get('https://unknown.yellysites.hu/')).status, 404);
+  assert.equal((await worker.fetch(new Request('https://alpha.yellysites.hu/', { method: 'POST' }), env)).status, 405);
+});

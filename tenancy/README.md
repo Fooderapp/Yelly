@@ -34,6 +34,16 @@ the corner of the editor: the connector URL for Claude.ai / ChatGPT, a
 private URL for Cursor / Claude Code, and starter prompts. Published sites go to the
 customer's own hosting through the static export.
 
+## Hosting
+
+Publish exports the workspace's site to Cloudflare R2 (`hosting/`), served by
+the Worker in `cloudflare/sites-worker` at `https://<slug>.<YELLY_SITES_DOMAIN>`.
+The hook is upstream's `dispatchSitePublishedEvent()` (overlay:
+`webhook-service.ts`), so the Publish button itself is unchanged; the export
+engine accepts our writer through one small option (`exportSite(jobId,
+{ writers })`). `GET/POST /ycode/api/hosting` shows the site address and
+publishes again. Setup: `cloudflare/sites-worker/README.md`.
+
 ## First deployment
 
 1. Create the Supabase project and connect it through Ycode's setup wizard as

@@ -17,4 +17,5 @@
 
 export { APP_ID, getExportConfig, saveExportConfig, getLastExportJob, saveLastExportJob } from './config'
 export { exportSite } from './engine'
+export type { ExportSiteOptions } from './engine'
 export { computeOutputKey } from './paths'

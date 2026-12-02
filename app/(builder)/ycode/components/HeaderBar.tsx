@@ -40,6 +40,7 @@ import { Separator } from '@/components/ui/separator';
 import { BackupRestoreDialog } from '@/components/project/BackupRestoreDialog';
 import { isCloudVersion } from '@/lib/utils';
 import { useRole } from '@/hooks/use-role';
+import { fetchYellySiteUrl } from '@/tenancy/ui/site-url';
 
 interface HeaderBarProps {
   user: User | null;
@@ -166,6 +167,8 @@ export default function HeaderBar({
   // Get current host after mount
   useEffect(() => {
     setBaseUrl(window.location.protocol + '//' + window.location.host);
+    // Yelly: published sites live on the workspace's own address.
+    fetchYellySiteUrl().then((url) => url && setBaseUrl(url));
   }, []);
 
   // Check for updates on mount

@@ -352,3 +352,42 @@ describe('MCP broadcast cache', () => {
     assert.deepEqual(fns(overlay), fns(upstream), 'lib/mcp/broadcast.ts changed: update tenancy/mcp-broadcast.ts');
   });
 });
+
+describe('Yelly hosting', () => {
+  it('is off until every R2 setting and the sites domain are present', async () => {
+    const { getHostingConfig } = await import('./hosting/r2');
+    assert.equal(getHostingConfig({}), null);
+    const config = getHostingConfig({
+      YELLY_R2_ACCOUNT_ID: 'acc', YELLY_R2_ACCESS_KEY_ID: 'k', YELLY_R2_SECRET_ACCESS_KEY: 's',
+      YELLY_SITES_DOMAIN: ' YellySites.hu/ ',
+    });
+    assert.equal(config?.bucket, 'yelly-sites');
+    assert.equal(config?.sitesDomain, 'yellysites.hu');
+  });
+
+  it('keeps every file inside the tenant folder', async () => {
+    const { siteKey } = await import('./hosting/r2');
+    assert.equal(siteKey(A, 'index.html'), `sites/${A}/index.html`);
+    assert.equal(siteKey(A, '/a/x/logo.png'), `sites/${A}/a/x/logo.png`);
+    assert.throws(() => siteKey(A, `../${B}/index.html`));
+  });
+
+  it('removes only files the new publish no longer has', async () => {
+    const { staleKeys } = await import('./hosting/r2');
+    assert.deepEqual(staleKeys(['index.html', 'old/index.html', 'a/1.png'], ['index.html', 'a/1.png', 'new/index.html']), ['old/index.html']);
+  });
+
+  it('revalidates HTML and caches assets', async () => {
+    const { cacheControlFor } = await import('./hosting/r2');
+    assert.match(cacheControlFor('about/index.html'), /max-age=0/);
+    assert.match(cacheControlFor('a/x/logo.webp'), /max-age=86400/);
+  });
+
+  it('the webhook overlay keeps every upstream export', async () => {
+    const overlay = await import('./webhook-service');
+    const upstream = await import('../lib/services/webhookService');
+    const fns = (m: object) => Object.keys(m).sort();
+    assert.deepEqual(fns(overlay), fns(upstream));
+    assert.notEqual(overlay.dispatchSitePublishedEvent, upstream.dispatchSitePublishedEvent);
+  });
+});
