@@ -5,7 +5,14 @@
 
 import { getSupabaseAdmin } from '@/lib/supabase-server';
 
-import { COMMENTS_CHANNEL, COMMENTS_EVENT, type CommentThread, type LayerSnapshot, type YellyComment } from './types';
+import {
+  COMMENTS_CHANNEL,
+  COMMENTS_EVENT,
+  type CommentAnchor,
+  type CommentThread,
+  type LayerSnapshot,
+  type YellyComment,
+} from './types';
 
 const TABLE = 'yelly_comments';
 
@@ -69,9 +76,18 @@ export interface NewComment {
   componentId?: string | null;
   layerId?: string | null;
   layerSnapshot?: LayerSnapshot;
+  anchor?: CommentAnchor;
   authorKind: 'user' | 'ai';
   authorId?: string | null;
   authorName: string;
+}
+
+/** Keep pin positions as two fractions in 0..1 (or nothing). */
+export function clampAnchor(anchor: CommentAnchor | undefined): CommentAnchor {
+  const clamp = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined);
+  const x = clamp(anchor?.x);
+  const y = clamp(anchor?.y);
+  return x === undefined || y === undefined ? {} : { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
 }
 
 export async function createComment(input: NewComment): Promise<YellyComment> {
@@ -101,6 +117,7 @@ export async function createComment(input: NewComment): Promise<YellyComment> {
       type: snapshot.type?.slice(0, 50),
       text: snapshot.text?.slice(0, 500),
     },
+    anchor: clampAnchor(input.anchor),
     body,
     author_kind: input.authorKind,
     author_id: input.authorId ?? null,
@@ -143,4 +160,24 @@ export async function deleteComment(id: string, requester: { userId: string; can
   const { error } = await (await db()).from(TABLE).delete().eq('id', id);
   if (error) throw new CommentError(error.message, 500);
   await announce(comment.page_id);
+}
+
+export async function setAiStatus(id: string, aiStatus: YellyComment['ai_status'], aiError: string | null = null): Promise<void> {
+  const comment = await getComment(id);
+  if (!comment) return;
+  await (await db()).from(TABLE)
+    .update({ ai_status: aiStatus, ai_error: aiError?.slice(0, 1000) ?? null, updated_at: new Date().toISOString() })
+    .eq('id', id);
+  await announce(comment.page_id);
+}
+
+/** Threads by id, with replies (for the AI runner). */
+export async function getThreads(ids: string[]): Promise<CommentThread[]> {
+  if (!ids.length) return [];
+  const client = await db();
+  const { data: roots, error } = await client.from(TABLE).select('*').in('id', ids).is('parent_id', null);
+  if (error) throw new CommentError(error.message, 500);
+  if (!roots?.length) return [];
+  const { data: replies } = await client.from(TABLE).select('*').in('parent_id', roots.map((r) => r.id)).order('created_at', { ascending: true });
+  return groupThreads([...(roots as YellyComment[]), ...((replies ?? []) as YellyComment[])]);
 }

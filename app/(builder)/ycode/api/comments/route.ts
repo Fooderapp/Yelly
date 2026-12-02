@@ -1,15 +1,19 @@
-import { NextRequest } from 'next/server';
+import { after, NextRequest } from 'next/server';
 
 import { noCache } from '@/lib/api-response';
 import { getAuthUser } from '@/lib/supabase-auth';
-import { CommentError, createComment, listThreads } from '@/tenancy/comments/repository';
+import { getTenantIdFromHeaders } from '@/lib/supabase-server';
+import { agentAvailable, autoAiEnabled, runAiOnThreads } from '@/tenancy/comments/ai-runner';
+import { CommentError, createComment, listThreads, setAiStatus } from '@/tenancy/comments/repository';
 
 export const dynamic = 'force-dynamic';
+// A new comment may start an AI run (automation), which continues after the response.
+export const maxDuration = 300;
 
 /**
  * Yelly comments on elements.
  * GET  ?page_id=&status=open|resolved|all → threads with replies
- * POST { body, page_id?, component_id?, layer_id?, layer_snapshot?, parent_id? }
+ * POST { body, page_id?, component_id?, layer_id?, layer_snapshot?, anchor?, parent_id? }
  */
 export async function GET(request: NextRequest) {
   try {
@@ -39,10 +43,20 @@ export async function POST(request: NextRequest) {
       componentId: body.component_id ?? null,
       layerId: body.layer_id ?? null,
       layerSnapshot: body.layer_snapshot ?? {},
+      anchor: body.anchor ?? {},
       authorKind: 'user',
       authorId: user.id,
       authorName: name,
     });
+
+    // Automation: with "AI works on new comments" on, start on this thread.
+    const threadId = comment.parent_id ?? comment.id;
+    const tenantId = await getTenantIdFromHeaders();
+    if (tenantId && (await autoAiEnabled()) && (await agentAvailable(user.id))) {
+      await setAiStatus(threadId, 'queued');
+      after(() => runAiOnThreads(tenantId, [threadId], user.id));
+    }
+
     return noCache({ data: comment }, 201);
   } catch (error) {
     return failure(error);

@@ -396,6 +396,7 @@ describe('comments', () => {
   const base = {
     page_id: 'p1', component_id: null, layer_id: 'heading-1', layer_snapshot: { name: 'Heading', text: 'Welcome home' },
     author_kind: 'user' as const, author_id: 'u1', author_name: 'Berci', status: 'open' as const,
+    anchor: {}, ai_status: null, ai_error: null,
     resolved_at: null, resolved_by: null, created_at: '2026-12-02T10:00:00Z', updated_at: '2026-12-02T10:00:00Z',
   };
 
@@ -438,5 +439,40 @@ describe('comments', () => {
       assert.ok(server._registeredTools[name], `${name} missing`);
     }
     assert.match(server.server._instructions ?? '', /list_comments/);
+  });
+});
+
+describe('canvas comment geometry', () => {
+  it('maps clicks into the scaled canvas and pins back out', async () => {
+    const g = await import('./ui/comments/geometry');
+    const frame = { left: 100, top: 50, width: 800, height: 600 };
+    const scale = g.canvasScale(frame, 1000); // drawn at 80%
+    assert.equal(scale, 0.8);
+    const point = g.toCanvasPoint(500, 450, frame, scale);
+    assert.deepEqual(point, { x: 500, y: 500 });
+    const element = { left: 400, top: 450, width: 200, height: 100 };
+    const anchor = g.anchorOn(point, element);
+    assert.deepEqual(anchor, { x: 0.5, y: 0.5 });
+    assert.deepEqual(g.pinPosition(anchor, element, frame, scale), { x: 500, y: 450 });
+    // Scrolled out of view: no pin.
+    assert.equal(g.pinPosition(anchor, { ...element, top: -900 }, frame, scale), null);
+  });
+
+  it('keeps popovers on screen', async () => {
+    const g = await import('./ui/comments/geometry');
+    assert.deepEqual(g.placePopover({ x: 1400, y: 900 }, { width: 300, height: 200 }, { width: 1440, height: 1000 }), { left: 1082, top: 788 });
+  });
+});
+
+describe('comment AI runner helpers', () => {
+  it('clamps pin anchors and trims agent replies', async () => {
+    const { clampAnchor } = await import('./comments/repository');
+    assert.deepEqual(clampAnchor({ x: 1.4, y: -2 }), { x: 1, y: 0 });
+    assert.deepEqual(clampAnchor({ x: 0.12345, y: 0.5 }), { x: 0.123, y: 0.5 });
+    assert.deepEqual(clampAnchor(undefined), {});
+    const { replyFromAgentText } = await import('./comments/ai-runner');
+    assert.equal(replyFromAgentText('  '), 'Done.');
+    assert.equal(replyFromAgentText('a\n\n\n\nb'), 'a\n\nb');
+    assert.ok(replyFromAgentText('x'.repeat(3000)).length <= 1501);
   });
 });

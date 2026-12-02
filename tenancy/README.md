@@ -36,13 +36,21 @@ customer's own hosting through the static export.
 
 ## Comments
 
-People comment on elements in the editor (`ui/CommentsPanel.tsx`): select an
-element, write what should change. AI agents work through the threads over
-MCP with `list_comments`, `reply_to_comment` and `resolve_comment`
-(`comments/mcp-tools.ts`, added through upstream's `extraTools` hook by the
-`@/lib/mcp/server` overlay). "Fix with AI" sends a thread to the built-in
-agent; "Copy for AI" copies a prompt for Claude, ChatGPT or Cursor. Changes
-are broadcast live. Table: `yelly_comments`, per tenant.
+Figma-style comments on the canvas (`ui/comments/`): press **C** (or the
+Comment button), click any element, write what should change. Pins stay on
+their element through scrolling, zoom and layout changes.
+
+The AI works on them three ways:
+- **Ask AI to fix / AI: fix all**: the server runs Ycode's built-in agent on
+  each thread (`comments/ai-runner.ts`, the workspace's own provider key from
+  Settings → AI), posts its answer as a reply and resolves threads it changed.
+- **AI works on new comments** (toggle): every new comment, or a reply that
+  re-opens a thread, starts that run automatically.
+- **MCP** (Claude, ChatGPT, Cursor): `list_comments`, `reply_to_comment`,
+  `resolve_comment` (`comments/mcp-tools.ts`, added through upstream's
+  `extraTools`), or "Copy for AI" for any chat.
+
+Table: `yelly_comments`, per tenant. Changes are broadcast live.
 
 ## Hosting
 
