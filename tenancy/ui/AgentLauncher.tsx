@@ -48,7 +48,7 @@ function CopyField({ value, label }: { value: string; label: string }) {
             setTimeout(() => setCopied(false), 1500);
           }}
         >
-          <Icon name={copied ? 'check' : 'copy'} />
+          <Icon name={copied ? 'check' : 'copy'} className="size-3.5 shrink-0" />
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
@@ -56,9 +56,18 @@ function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
-export default function AgentLauncher() {
+export default function AgentLauncher({ open: openProp, onOpenChange }: {
+  /** Controlled by EditorOverlays, so only one panel is open at a time. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   const pathname = usePathname() ?? '';
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (value: boolean) => {
+    setOpenState(value);
+    onOpenChange?.(value);
+  };
   const [tab, setTab] = useState<Tab>('chat');
   const [origin, setOrigin] = useState('');
   const [tokenUrl, setTokenUrl] = useState<string | null>(null);
@@ -83,6 +92,7 @@ export default function AgentLauncher() {
     } catch {
       // Storage unavailable: just don't auto-open.
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hidden]);
 
   const close = () => {
@@ -118,11 +128,11 @@ export default function AgentLauncher() {
   const connectorUrl = `${origin}/ycode/mcp`;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-3">
+    <>
       {open && (
         <div
           role="dialog" aria-label="Build with AI"
-          className="w-[380px] max-h-[80vh] overflow-y-auto rounded-2xl border border-white/10 bg-neutral-900/95 backdrop-blur shadow-2xl text-white"
+          className="absolute bottom-[calc(100%+12px)] right-0 w-[380px] max-h-[80vh] overflow-y-auto rounded-2xl border border-white/10 bg-neutral-900/95 backdrop-blur shadow-2xl text-white"
         >
           <div className="p-5 flex flex-col gap-4">
             <div className="flex items-start justify-between gap-3">
@@ -137,7 +147,7 @@ export default function AgentLauncher() {
                 type="button" onClick={close}
                 className="text-white/40 hover:text-white" aria-label="Close"
               >
-                <Icon name="x" />
+                <Icon name="x" className="size-3.5 shrink-0" />
               </button>
             </div>
 
@@ -184,7 +194,7 @@ export default function AgentLauncher() {
                       size="sm" onClick={createTokenUrl}
                       disabled={creating}
                     >
-                      {creating ? <Spinner /> : <Icon name="sparkles" />}
+                      {creating ? <Spinner /> : <Icon name="sparkles" className="size-3.5 shrink-0" />}
                       Create private URL
                     </Button>
                     {error && <p className="text-xs text-red-400">{error}</p>}
@@ -220,11 +230,11 @@ export default function AgentLauncher() {
       <button
         type="button"
         onClick={() => (open ? close() : setOpen(true))}
-        className="flex items-center gap-2 rounded-full bg-blue-500 hover:bg-blue-400 text-white text-sm font-medium pl-3 pr-4 h-10 shadow-lg shadow-blue-500/30"
+        className="flex items-center gap-2 whitespace-nowrap rounded-full bg-blue-500 hover:bg-blue-400 text-white text-sm font-medium pl-3 pr-4 h-10 shadow-lg shadow-blue-500/30"
       >
-        <Icon name="sparkles" />
+        <Icon name="sparkles" className="size-3.5 shrink-0" />
         Build with AI
       </button>
-    </div>
+    </>
   );
 }

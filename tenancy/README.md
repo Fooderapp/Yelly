@@ -34,6 +34,16 @@ the corner of the editor: the connector URL for Claude.ai / ChatGPT, a
 private URL for Cursor / Claude Code, and starter prompts. Published sites go to the
 customer's own hosting through the static export.
 
+## Comments
+
+People comment on elements in the editor (`ui/CommentsPanel.tsx`): select an
+element, write what should change. AI agents work through the threads over
+MCP with `list_comments`, `reply_to_comment` and `resolve_comment`
+(`comments/mcp-tools.ts`, added through upstream's `extraTools` hook by the
+`@/lib/mcp/server` overlay). "Fix with AI" sends a thread to the built-in
+agent; "Copy for AI" copies a prompt for Claude, ChatGPT or Cursor. Changes
+are broadcast live. Table: `yelly_comments`, per tenant.
+
 ## Hosting
 
 Publish exports the workspace's site to Cloudflare R2 (`hosting/`), served by

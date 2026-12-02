@@ -36,6 +36,9 @@
       "@/lib/services/webhookService": [
         "./tenancy/webhook-service"
       ],
+      "@/lib/mcp/server": [
+        "./tenancy/mcp-server"
+      ],
       "@/*": [
         "./*"
       ]

@@ -132,7 +132,7 @@ BEGIN; SELECT pg_temp.req('service_role', NULL);
 SET LOCAL client_min_messages = warning;
 SELECT public.yelly_apply_tenancy(ARRAY['migrations', 'migrations_lock', 'tenants', 'mcp_oauth_clients']);
 COMMIT;
-SELECT set_config('yelly.a', :'a', false) \gset
+SELECT set_config('yelly.a', :'a', false), set_config('yelly.b', :'b', false) \gset
 BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
 INSERT INTO added_by_upstream (note) VALUES ('alpha');
 DO $$ BEGIN ASSERT (SELECT tenant_id FROM added_by_upstream) = current_setting('yelly.a')::uuid, 'new table not scoped'; END $$;
@@ -148,6 +148,22 @@ DO $$ DECLARE n int; BEGIN
   INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris) VALUES ('alpha-client', 'Cursor', ARRAY[]::text[]);
   BEGIN DELETE FROM mcp_oauth_clients WHERE client_id = 'shared-client'; RAISE EXCEPTION 'tenant deleted a shared client';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;
+
+\echo 12. comments stay inside their workspace
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+INSERT INTO yelly_comments (page_id, layer_id, body, author_name) VALUES (gen_random_uuid(), 'l1', 'make it blue', 'Alpha user');
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.b'));
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM yelly_comments), 'beta sees alpha comments';
+END $$;
+ROLLBACK;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM yelly_comments) = 1, 'alpha cannot see its comment';
+  ASSERT (SELECT tenant_id FROM yelly_comments) = current_setting('yelly.a')::uuid, 'comment not stamped with tenant';
 END $$;
 ROLLBACK;
 

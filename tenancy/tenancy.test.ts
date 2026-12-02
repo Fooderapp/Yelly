@@ -391,3 +391,52 @@ describe('Yelly hosting', () => {
     assert.notEqual(overlay.dispatchSitePublishedEvent, upstream.dispatchSitePublishedEvent);
   });
 });
+
+describe('comments', () => {
+  const base = {
+    page_id: 'p1', component_id: null, layer_id: 'heading-1', layer_snapshot: { name: 'Heading', text: 'Welcome home' },
+    author_kind: 'user' as const, author_id: 'u1', author_name: 'Berci', status: 'open' as const,
+    resolved_at: null, resolved_by: null, created_at: '2026-12-02T10:00:00Z', updated_at: '2026-12-02T10:00:00Z',
+  };
+
+  it('groups replies under their thread, oldest first', async () => {
+    const { groupThreads } = await import('./comments/repository');
+    const threads = groupThreads([
+      { ...base, id: 't1', parent_id: null, body: 'Shorter please' },
+      { ...base, id: 'r1', parent_id: 't1', body: 'Done', author_kind: 'ai', author_name: 'AI' },
+      { ...base, id: 't2', parent_id: null, body: 'Bluer' },
+      { ...base, id: 'orphan', parent_id: 'missing', body: 'x' },
+    ]);
+    assert.deepEqual(threads.map((t) => [t.id, t.replies.map((r) => r.id)]), [['t1', ['r1']], ['t2', []]]);
+  });
+
+  it('builds an agent prompt with the element and the whole conversation', async () => {
+    const { aiPromptForThread } = await import('./comments/prompt');
+    const thread = {
+      ...base, id: 't1', parent_id: null, body: 'Shorter please',
+      replies: [{ ...base, id: 'r1', parent_id: 't1', body: 'Even shorter', author_name: 'Berci' }],
+    };
+    const prompt = aiPromptForThread(thread);
+    assert.match(prompt, /heading-1/);
+    assert.match(prompt, /Welcome home/);
+    assert.match(prompt, /Berci: Shorter please\nBerci: Even shorter/);
+    assert.match(prompt, /resolve_comment/);
+    assert.doesNotMatch(aiPromptForThread(thread, { commentTools: false }), /resolve_comment/);
+  });
+
+  it('takes a readable text excerpt from a layer', async () => {
+    const { layerText } = await import('./comments/prompt');
+    const layer = { id: 'h', name: 'heading', variables: { text: { type: 'dynamic_rich_text', data: { content: [{ type: 'text', text: 'Welcome <b>home</b>' }] } } } };
+    assert.equal(layerText(layer as never), 'Welcome home');
+    assert.equal(layerText({ id: 'd', name: 'div' } as never), undefined);
+  });
+
+  it('the MCP server overlay adds the comment tools and instructions', async () => {
+    const { createMcpServer } = await import('./mcp-server');
+    const server = createMcpServer() as unknown as { _registeredTools: Record<string, unknown>; server: { _instructions?: string } };
+    for (const name of ['list_comments', 'reply_to_comment', 'resolve_comment', 'list_pages']) {
+      assert.ok(server._registeredTools[name], `${name} missing`);
+    }
+    assert.match(server.server._instructions ?? '', /list_comments/);
+  });
+});
