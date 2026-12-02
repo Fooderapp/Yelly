@@ -334,15 +334,36 @@ describe('server realtime channels', () => {
 });
 
 describe('MCP broadcast cache', () => {
-  it('keeps one channel per tenant for the same name', async () => {
-    const { broadcastTenant } = await import('./mcp-broadcast-cache');
-    const cache = (globalThis as unknown as { __mcpBroadcastChannels: Map<string, string> }).__mcpBroadcastChannels;
-    broadcastTenant.run(A, () => cache.set('pages:updates', 'alpha-channel'));
-    broadcastTenant.run(B, () => cache.set('pages:updates', 'beta-channel'));
-    assert.equal(broadcastTenant.run(A, () => cache.get('pages:updates')), 'alpha-channel');
-    assert.equal(broadcastTenant.run(B, () => cache.get('pages:updates')), 'beta-channel');
-    broadcastTenant.run(A, () => cache.delete('pages:updates'));
-    assert.equal(broadcastTenant.run(B, () => cache.has('pages:updates')), true);
+  it('sends MCP updates over HTTP on the tenant channel, without a socket', async () => {
+    const { broadcastTenant, broadcastClient } = await import('./mcp-broadcast-cache');
+    const { scopeRealtime } = await import('./scope-client');
+    const { channelPrefix } = await import('./tenant-id');
+    const sent: Array<{ topic: string; event: string; payload: Record<string, unknown> }> = [];
+    let subscribed = false;
+    const original = broadcastClient.get;
+    broadcastClient.get = (async (tenantId: string) => {
+      const client = {
+        channel: (topic: string) => ({
+          httpSend: async (event: string, payload: Record<string, unknown>) => { sent.push({ topic, event, payload }); },
+          subscribe: () => { subscribed = true; },
+        }),
+      };
+      scopeRealtime(client as never, tenantId);
+      return client;
+    }) as never;
+    try {
+      const upstream = await import('../lib/mcp/broadcast');
+      await broadcastTenant.run(A, () => upstream.broadcastComponentLayersUpdated('c1', []));
+      await broadcastTenant.run(B, () => upstream.broadcastPageDeleted('p1'));
+      assert.equal(subscribed, false);
+      assert.deepEqual(sent.map((m) => [m.topic, m.event]), [
+        [`${channelPrefix(A)}components:updates`, 'component_layers_updated'],
+        [`${channelPrefix(B)}pages:updates`, 'page_deleted'],
+      ]);
+      assert.equal(sent[0].payload.component_id, 'c1');
+    } finally {
+      broadcastClient.get = original;
+    }
   });
 
   it('wraps every broadcast function upstream exports', async () => {
