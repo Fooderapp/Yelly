@@ -1,3 +1,4 @@
+/* global URL */
 // Builds dashboard-worker.js: worker.js with paths.js inlined, one file to
 // paste into the Cloudflare dashboard (Workers → Edit code) without wrangler.
 import { readFileSync, writeFileSync } from 'node:fs';
