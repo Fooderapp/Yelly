@@ -358,9 +358,14 @@ describe('MCP broadcast cache', () => {
       assert.equal(subscribed, false);
       assert.deepEqual(sent.map((m) => [m.topic, m.event]), [
         [`${channelPrefix(A)}components:updates`, 'component_layers_updated'],
+        [`${channelPrefix(A)}yelly-sync:updates`, 'changed'],
         [`${channelPrefix(B)}pages:updates`, 'page_deleted'],
+        [`${channelPrefix(B)}yelly-sync:updates`, 'changed'],
       ]);
       assert.equal(sent[0].payload.component_id, 'c1');
+      assert.equal(sent[1].payload.component_id, 'c1');
+      assert.equal(sent[1].payload.layers, undefined, 'the sync note stays small');
+      assert.equal(sent[3].payload.page_id, 'p1');
     } finally {
       broadcastClient.get = original;
     }
@@ -371,6 +376,24 @@ describe('MCP broadcast cache', () => {
     const upstream = await import('../lib/mcp/broadcast');
     const fns = (m: object) => Object.entries(m).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
     assert.deepEqual(fns(overlay), fns(upstream), 'lib/mcp/broadcast.ts changed: update tenancy/mcp-broadcast.ts');
+  });
+});
+
+describe('Yelly live sync', () => {
+  it('turns change notes into the refreshes the editor needs', async () => {
+    const { collect } = await import('./ui/useYellySync');
+    const blank = () => ({ pages: false, pageIds: new Set<string>(), components: false, componentIds: new Set<string>(), fonts: false, colors: false, globals: false });
+    let p = blank();
+    p = collect(p, { channel: 'page:p1:updates', event: 'layers_full_sync', page_id: 'p1', at: 0 });
+    p = collect(p, { channel: 'components:updates', event: 'component_layers_updated', component_id: 'c1', at: 0 });
+    p = collect(p, { channel: 'fonts:updates', event: 'fonts_changed', at: 0 });
+    assert.deepEqual([...p.pageIds], ['p1']);
+    assert.equal(p.pages, false);
+    assert.equal(p.components, true);
+    assert.deepEqual([...p.componentIds], ['c1']);
+    assert.equal(p.fonts, true);
+    p = collect(p, { channel: 'pages:updates', event: 'page_created', at: 0 });
+    assert.equal(p.pages, true);
   });
 });
 

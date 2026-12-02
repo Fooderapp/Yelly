@@ -5,6 +5,7 @@
  * app/(builder)/ycode/layout.tsx:
  *  - comments: Figma-style pins on the canvas (C), a list, the AI controls
  *  - the "Build with AI" launcher
+ *  - live sync of AI agents' edits (useYellySync)
  * The buttons sit side by side in the bottom-right corner; one panel is open
  * at a time, above its button.
  */
@@ -21,6 +22,7 @@ import CanvasCommentLayer from './comments/CanvasCommentLayer';
 import CommentModeBar from './comments/CommentModeBar';
 import CommentsList from './comments/CommentsList';
 import { CommentsProvider, useComments } from './comments/CommentsContext';
+import { useYellySync } from './useYellySync';
 
 /** The comment bubble (the same shape as the pins and the cursor). */
 function CommentIcon() {
@@ -104,6 +106,8 @@ export default function EditorOverlays() {
   const pathname = usePathname() ?? '';
   const signedIn = useAuthStore((state) => !!state.user?.app_metadata?.tenant_id);
   const inEditor = signedIn && (pathname === '/ycode' || EDITOR_PATHS.some((p) => pathname.startsWith(p)));
+  // AI agents' edits (MCP, comment AI) show up live.
+  useYellySync(inEditor);
 
   return (
     <CommentsProvider enabled={inEditor}>

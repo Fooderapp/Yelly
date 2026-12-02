@@ -15,6 +15,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { SYNC_CHANNEL, SYNC_EVENT, type SyncNote } from './sync-channel';
 import { getTenantSupabaseAdmin } from './supabase-server';
 
 export const broadcastTenant = new AsyncLocalStorage<string>();
@@ -28,13 +29,33 @@ interface BroadcastMessage {
 /** Where the tenant's client comes from (swappable in tests). */
 export const broadcastClient = { get: getTenantSupabaseAdmin };
 
+/**
+ * Besides upstream's own message (for Ycode's live hooks), every change also
+ * sends a small note on one channel the Yelly editor overlay listens to; it
+ * refetches what changed, so agent edits show up even if a live hook misses
+ * the message (see tenancy/ui/useYellySync.ts).
+ */
+export function syncNote(channel: string, event: string, payload: Record<string, unknown>): SyncNote {
+  const pick = (key: string) => (typeof payload[key] === 'string' ? payload[key] as string : undefined);
+  return {
+    channel,
+    event,
+    page_id: pick('page_id') ?? pick('pageId') ?? (channel.startsWith('page:') ? channel.split(':')[1] : undefined),
+    component_id: pick('component_id') ?? (payload.component as { id?: string } | undefined)?.id,
+    at: Date.now(),
+  };
+}
+
 /** What upstream's broadcast() uses of a channel: send(). */
 function httpChannel(tenantId: string, name: string) {
   return {
     async send(message: BroadcastMessage) {
       const client = await broadcastClient.get(tenantId);
       if (!client) throw new Error('No tenant client for broadcast');
-      await client.channel(name).httpSend(message.event, message.payload);
+      await Promise.all([
+        client.channel(name).httpSend(message.event, message.payload),
+        client.channel(SYNC_CHANNEL).httpSend(SYNC_EVENT, syncNote(name, message.event, message.payload)),
+      ]);
       return 'ok';
     },
   };
