@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 
+import AgenciesSection, { type AgencyRow, loadAgencies } from './AgenciesSection';
+
 interface TenantRow {
   id: string;
   slug: string;
@@ -16,6 +18,7 @@ interface TenantRow {
   status: 'active' | 'suspended';
   created_at: string;
   settings: { site_url?: string };
+  agency_id?: string | null;
   owners?: string[];
 }
 
@@ -45,6 +48,7 @@ async function call<T>(method: string, body?: unknown): Promise<T> {
 
 export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEmail: string; hasWorkspace: boolean }) {
   const [tenants, setTenants] = useState<TenantRow[] | null>(null);
+  const [agencies, setAgencies] = useState<AgencyRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [name, setName] = useState('');
@@ -71,7 +75,9 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
         migrated.current = true;
         await fetch('/ycode/api/setup/migrate', { method: 'POST' }).catch(() => null);
       }
-      setTenants(await call<TenantRow[]>('GET'));
+      const [tenantList, agencyList] = await Promise.all([call<TenantRow[]>('GET'), loadAgencies().catch(() => [])]);
+      setTenants(tenantList);
+      setAgencies(agencyList);
       setLoadError(null);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Nem sikerült betölteni');
@@ -184,7 +190,7 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
               <p className="text-xs text-white/40">
                 {isSelf
                   ? 'A saját fiókodat rendeli hozzá, meghívó nem megy ki.'
-                  : 'Új címre meghívó e-mail megy. Meglévő, workspace nélküli fiók hozzá lesz rendelve.'}
+                  : 'Új címre meghívó e-mail megy. Meglévő fiók tulajdonosként kapja meg ezt az oldalt is.'}
               </p>
             </div>
             <div className="flex flex-col gap-2">
@@ -208,6 +214,8 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
           </form>
         </section>
 
+        <AgenciesSection agencies={agencies} onChange={load} />
+
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-medium">Ügyfelek</h2>
@@ -230,6 +238,7 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
                     <th className="text-left font-normal px-4 py-2">Név</th>
                     <th className="text-left font-normal px-4 py-2">Tulajdonos</th>
                     <th className="text-left font-normal px-4 py-2">Weboldal</th>
+                    <th className="text-left font-normal px-4 py-2">Ügynökség</th>
                     <th className="text-left font-normal px-4 py-2">Állapot</th>
                     <th className="px-4 py-2" />
                   </tr>
@@ -273,6 +282,16 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
                             {t.settings?.site_url?.replace(/^https?:\/\//, '') || <span className="text-white/30">+ cím megadása</span>}
                           </button>
                         )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={t.agency_id ?? ''} disabled={busyId === t.id}
+                          onChange={(e) => patch(t.id, { agencyId: e.target.value || null })}
+                          className="h-8 rounded-lg bg-white/5 border border-white/10 px-2 text-xs text-white/80"
+                        >
+                          <option value="">—</option>
+                          {(agencies ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
                       </td>
                       <td className="px-4 py-3">
                         {t.status === 'active'

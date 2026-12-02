@@ -9,6 +9,7 @@ import {
   updateTenant,
 } from '@/tenancy/platform';
 import { authorizePlatformRequest } from '@/tenancy/platform-auth';
+import { setSiteAgency } from '@/tenancy/sites';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,8 +19,8 @@ export const dynamic = 'force-dynamic';
  * Authorization: Bearer <YELLY_PLATFORM_SECRET>
  *
  * GET   → list tenants
- * POST  { slug, name, ownerEmail, siteUrl?, redirectTo? } → create a tenant + invite its owner
- * PATCH { id, status?, name?, siteUrl? } → suspend/reactivate, rename, change site address
+ * POST  { slug, name, ownerEmail, siteUrl?, redirectTo?, agencyId? } → create a tenant + invite its owner
+ * PATCH { id, status?, name?, siteUrl?, agencyId? } → suspend/reactivate, rename, change site address, move to an agency
  */
 async function handle(request: NextRequest, run: () => Promise<unknown>) {
   if (!(await authorizePlatformRequest(request.headers.get('authorization')))) {
@@ -47,9 +48,10 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   return handle(request, async () => {
-    const { id, status, name, siteUrl } = await request.json();
+    const { id, status, name, siteUrl, agencyId } = await request.json();
     if (typeof id !== 'string') throw new PlatformError('id is required');
     if (status !== undefined) await setTenantStatus(id, status);
+    if (agencyId !== undefined) await setSiteAgency(id, agencyId || null);
     if (name !== undefined || siteUrl !== undefined) await updateTenant(id, { name, siteUrl });
     return { id };
   });

@@ -23,6 +23,7 @@ export const GLOBAL_TABLES = [
   'migrations',
   'migrations_lock',
   'tenants',
+  'agencies', // groups tenants; read only by the service role
   'mcp_oauth_clients', // RFC 7591 client registrations are anonymous
 ];
 

@@ -12,7 +12,10 @@
 
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
-import { channelPrefix, tenantIdOfUser } from './tenant-id';
+import { ALL_ROLES, type UserRole } from '@/lib/roles';
+
+import { hasOtherAccess, isMember, siteRoles, viewFor, withMembership, withoutMembership } from './memberships';
+import { channelPrefix } from './tenant-id';
 
 // ---------------------------------------------------------------- storage
 
@@ -132,65 +135,99 @@ const notFound = () => ({
   error: { name: 'AuthApiError', message: 'User not found', status: 404 },
 });
 
+/**
+ * Member management for one site (Ycode's Users settings). A person can be a
+ * member of several sites (agencies, see memberships.ts), so here:
+ * - only explicit members of this site are listed, each as this site sees
+ *   them (its role here, this site active);
+ * - a role change or invite touches only the membership on this site;
+ * - "delete" removes the membership; the account itself is deleted only
+ *   when it has no other site or agency.
+ */
 export function scopeAuthAdmin(client: SupabaseClient, tenantId: string): void {
   const admin: AdminApi = client.auth.admin;
-  const belongs = (user: User | null | undefined) => tenantIdOfUser(user) === tenantId;
+  const belongs = (user: User | null | undefined) => isMember(user?.app_metadata, tenantId);
+  const asSeenHere = (user: User): User => ({ ...user, app_metadata: viewFor(user.app_metadata, tenantId) });
 
   const ownedUser = async (id: string): Promise<User | null> => {
     const { data } = await admin.getUserById(id);
     return belongs(data?.user) ? data.user : null;
   };
 
-  const withTenant = (appMetadata: object | undefined) => ({
-    ...(appMetadata ?? {}),
-    tenant_id: tenantId,
-  });
+  const roleFrom = (appMetadata: object | undefined, fallback: UserRole): UserRole => {
+    const role = (appMetadata as { role?: unknown } | undefined)?.role;
+    return ALL_ROLES.includes(role as UserRole) ? (role as UserRole) : fallback;
+  };
+
+  /** Only the role is ever written from a site; tenant fields are ours. */
+  const membershipUpdate = (current: User, appMetadata: object | undefined) => {
+    const role = roleFrom(appMetadata, siteRoles(current.app_metadata)[tenantId] ?? 'designer');
+    return withMembership(current.app_metadata, tenantId, role);
+  };
+
+  const findByEmail = async (email: string): Promise<User | null> => {
+    const { data } = await admin.listUsers({ page: 1, perPage: 1000 });
+    return data?.users.find((u) => u.email?.toLowerCase() === email.toLowerCase()) ?? null;
+  };
 
   const scoped = new Proxy(admin, {
     get(target, prop, receiver) {
       switch (prop) {
         case 'listUsers':
           return async (params?: Parameters<AdminApi['listUsers']>[0]) => {
-            // Filter a large page; tenants have few members.
+            // Filter a large page; sites have few members.
             const result = await target.listUsers({ ...params, page: 1, perPage: 1000 });
             if (result.error) return result;
-            const users = result.data.users.filter(belongs);
+            const users = result.data.users.filter(belongs).map(asSeenHere);
             return { ...result, data: { ...result.data, users, total: users.length } };
           };
         case 'getUserById':
           return async (id: string) => {
             const user = await ownedUser(id);
-            return user ? { data: { user }, error: null } : notFound();
+            return user ? { data: { user: asSeenHere(user) }, error: null } : notFound();
           };
         case 'updateUserById':
           return async (id: string, attributes: Parameters<AdminApi['updateUserById']>[1]) => {
-            if (!(await ownedUser(id))) return notFound();
+            const user = await ownedUser(id);
+            if (!user) return notFound();
             const next = { ...attributes };
-            if (next.app_metadata) next.app_metadata = withTenant(next.app_metadata);
+            if (next.app_metadata) next.app_metadata = membershipUpdate(user, next.app_metadata);
             return target.updateUserById(id, next);
           };
         case 'deleteUser':
           return async (id: string, shouldSoftDelete?: boolean) => {
-            if (!(await ownedUser(id))) return notFound();
+            const user = await ownedUser(id);
+            if (!user) return notFound();
+            if (hasOtherAccess(user.app_metadata, tenantId)) {
+              return target.updateUserById(id, { app_metadata: withoutMembership(user.app_metadata, tenantId) });
+            }
             return target.deleteUser(id, shouldSoftDelete);
           };
         case 'inviteUserByEmail':
           return async (email: string, options?: Parameters<AdminApi['inviteUserByEmail']>[1]) => {
+            // An existing account (e.g. someone from another site) is added
+            // as a member here instead of being invited again.
+            const existing = await findByEmail(email);
+            if (existing) {
+              const meta = withMembership(existing.app_metadata, tenantId, siteRoles(existing.app_metadata)[tenantId] ?? 'designer');
+              const updated = await target.updateUserById(existing.id, { app_metadata: meta });
+              if (updated.error) return { data: { user: null }, error: updated.error };
+              return { data: { user: updated.data.user }, error: null };
+            }
             const result = await target.inviteUserByEmail(email, options);
             if (result.data?.user) {
-              const existing = tenantIdOfUser(result.data.user);
-              if (existing && existing !== tenantId) {
-                return { data: { user: null }, error: { name: 'AuthApiError', message: 'This email belongs to another workspace', status: 409 } };
-              }
               await target.updateUserById(result.data.user.id, {
-                app_metadata: withTenant(result.data.user.app_metadata),
+                app_metadata: withMembership(result.data.user.app_metadata, tenantId, 'designer'),
               });
             }
             return result;
           };
         case 'createUser':
           return async (attributes: Parameters<AdminApi['createUser']>[0]) =>
-            target.createUser({ ...attributes, app_metadata: withTenant(attributes.app_metadata) });
+            target.createUser({
+              ...attributes,
+              app_metadata: withMembership(attributes.app_metadata as Record<string, unknown> | undefined, tenantId, roleFrom(attributes.app_metadata, 'designer')),
+            });
         default: {
           // Anything else (MFA, OAuth apps, link generation, ...) can reach
           // users of other tenants, so it is closed to tenants.

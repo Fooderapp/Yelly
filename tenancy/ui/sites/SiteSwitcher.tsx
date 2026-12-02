@@ -1,0 +1,102 @@
+'use client';
+
+/**
+ * The site switcher in the editor header: the current site's name; the menu
+ * lists every site this account can open (its own memberships and, for
+ * agency staff, all of the agency's client sites) and creates new ones.
+ * Hidden for accounts with only one site and no agency.
+ */
+
+import { useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import Icon from '@/components/ui/icon';
+import { Spinner } from '@/components/ui/spinner';
+
+import NewSiteDialog from './NewSiteDialog';
+import { openSite, useSites } from './use-sites';
+
+export default function SiteSwitcher() {
+  const { data } = useSites();
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!data) return null;
+  const { sites, agency } = data;
+  if (sites.length <= 1 && !agency) return null;
+  const current = sites.find((s) => s.active);
+
+  const open = async (id: string) => {
+    setSwitching(id);
+    setError(null);
+    try {
+      await openSite(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open the site');
+      setSwitching(null);
+    }
+  };
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost" size="sm"
+            className="max-w-[180px] gap-1.5" title="Switch site"
+          >
+            {switching ? <Spinner className="size-3" /> : null}
+            <span className="truncate">{current?.name ?? 'Choose a site'}</span>
+            <Icon name="chevronCombo" className="size-3 shrink-0 opacity-60" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64 max-h-[60vh]">
+          {agency && (
+            <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-normal text-muted-foreground">
+              <span className="truncate">{agency.name}</span>
+              <span className="shrink-0">{agency.site_count}/{agency.site_limit} sites</span>
+            </DropdownMenuLabel>
+          )}
+          {sites.map((site) => (
+            <DropdownMenuItem
+              key={site.id} disabled={site.status !== 'active'}
+              onSelect={() => { if (!site.active) open(site.id); }}
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center rounded bg-secondary text-[10px] font-medium text-foreground">
+                {site.name.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-foreground">{site.name}</span>
+                {site.site_url && <span className="block truncate text-[11px] text-muted-foreground">{site.site_url.replace(/^https?:\/\//, '')}</span>}
+              </span>
+              {site.active && <Icon name="check" />}
+              {site.status !== 'active' && <span className="text-[10px] text-muted-foreground">Suspended</span>}
+            </DropdownMenuItem>
+          ))}
+          {agency?.can_create && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setCreating(true)}>
+                <Icon name="plus" /> New client site
+              </DropdownMenuItem>
+            </>
+          )}
+          {agency && !agency.can_create && agency.role !== 'member' && (
+            <p className="px-2 py-1.5 text-[11px] text-muted-foreground">
+              All {agency.site_limit} sites of your plan are in use.
+            </p>
+          )}
+          {error && <p className="px-2 py-1.5 text-[11px] text-destructive">{error}</p>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <NewSiteDialog
+        open={creating} onOpenChange={setCreating}
+        remaining={agency ? agency.site_limit - (agency.site_count ?? 0) : undefined}
+      />
+    </>
+  );
+}

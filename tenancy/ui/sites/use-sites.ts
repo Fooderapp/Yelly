@@ -1,0 +1,52 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { createBrowserClient } from '@/lib/supabase-browser';
+
+import type { SitesOverview } from '../../sites';
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.error) throw new Error(result.error || 'Something went wrong');
+  return result.data as T;
+}
+
+/**
+ * Open another site: the server makes it active, the browser refreshes its
+ * session (so its token and realtime channels carry the new site), and the
+ * editor reloads from scratch.
+ */
+export async function openSite(tenantId: string): Promise<void> {
+  await api('/ycode/api/sites/switch', { method: 'POST', body: JSON.stringify({ tenant_id: tenantId }) });
+  await refreshAndReload();
+}
+
+export async function createSite(input: { name: string }): Promise<void> {
+  await api('/ycode/api/sites', { method: 'POST', body: JSON.stringify(input) });
+  await refreshAndReload();
+}
+
+async function refreshAndReload() {
+  const client = await createBrowserClient();
+  await client?.auth.refreshSession().catch(() => {});
+  window.location.href = '/ycode';
+}
+
+export function useSites(enabled = true) {
+  const [data, setData] = useState<SitesOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    api<SitesOverview>('/ycode/api/sites')
+      .then((d) => { setData(d); setError(null); })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load sites'));
+  }, []);
+
+  useEffect(() => {
+    if (enabled) reload();
+  }, [enabled, reload]);
+
+  return { data, error, reload };
+}

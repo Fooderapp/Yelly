@@ -96,10 +96,17 @@ export function needsTenantSession(request: NextRequest): boolean {
       && (pathname.endsWith('/items/filter') || pathname.endsWith('/items/load-more')));
 }
 
+export function isSitesApi(pathname: string): boolean {
+  return pathname === '/ycode/api/sites' || pathname.startsWith('/ycode/api/sites/');
+}
+
 /** Set the tenant header from the signed-in user, or refuse the request. */
 export function attachTenant(request: NextRequest, user: { app_metadata?: Record<string, unknown> }): NextResponse | null {
   const tenantId = tenantIdOfUser(user);
   if (!tenantId) {
+    // The site list works without an active site: a new agency owner creates
+    // the first one there. Those routes act on the user, never on a tenant.
+    if (isSitesApi(request.nextUrl.pathname)) return null;
     return json(403, 'Your account is not linked to a workspace');
   }
   request.headers.set(TENANT_HEADER, tenantId);

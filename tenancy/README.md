@@ -34,6 +34,39 @@ the corner of the editor: the connector URL for Claude.ai / ChatGPT, a
 private URL for Cursor / Claude Code, and starter prompts. Published sites go to the
 customer's own hosting through the static export.
 
+## Agencies and multiple sites
+
+A **site** is a tenant: its own isolated workspace, exactly as above. An
+**agency** (`agencies` table, `tenants.agency_id`) groups sites under one
+account and, later, one subscription.
+
+Who can open which site lives in the user's `app_metadata`
+(`tenancy/memberships.ts`):
+
+- `tenant_id` + `role`: the active site and the role there. Everything
+  (RLS, the tenant header, realtime channels) keys on these, unchanged.
+- `sites: { [tenantId]: role }`: every site the person is a member of.
+- `agency_id` + `agency_role` (`owner` | `admin` | `member`): agency staff
+  open every site of their agency (owner → owner, admin → admin,
+  member → designer) without being listed in `sites`.
+
+Switching (`POST /ycode/api/sites/switch`, the site switcher in the header)
+checks access, makes the site active, then the browser refreshes its session
+and reloads. Agency owners and admins create client sites from the switcher
+up to the agency's `site_limit` (`POST /ycode/api/sites`); the creator
+becomes the site's owner. A user without an active site lands on
+`/no-workspace`, which lists their sites or offers to create the first one.
+
+Member management in a site's Users settings only ever touches that site's
+membership: an invite to an existing account adds the site to it, a role
+change leaves the person's other sites alone, and removing someone who has
+other sites (or an agency) removes the membership, not the account. Agency
+staff who are not explicit members are not listed, so a client cannot
+remove them.
+
+The platform console creates agencies (name, owner email, site limit),
+changes limits, suspends agencies and moves sites into an agency.
+
 ## Comments
 
 Figma-style comments on the canvas (`ui/comments/`): press **C** (or the

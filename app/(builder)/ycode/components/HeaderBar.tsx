@@ -40,6 +40,7 @@ import { Separator } from '@/components/ui/separator';
 import { BackupRestoreDialog } from '@/components/project/BackupRestoreDialog';
 import { isCloudVersion } from '@/lib/utils';
 import { useRole } from '@/hooks/use-role';
+import SiteSwitcher from '@/tenancy/ui/sites/SiteSwitcher';
 import { fetchYellySiteUrl } from '@/tenancy/ui/site-url';
 
 interface HeaderBarProps {
@@ -531,6 +532,8 @@ export default function HeaderBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
+        <SiteSwitcher />
 
         <div className="flex gap-1">
           {isEditor ? (

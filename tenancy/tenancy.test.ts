@@ -152,7 +152,47 @@ describe('auth admin scoping', () => {
   it('keeps the tenant when a role changes, so it cannot be moved out', async () => {
     const { admin, users } = fakeAuth();
     await admin.updateUserById('u-a', { app_metadata: { role: 'editor', tenant_id: B } });
-    assert.deepEqual(users.get('u-a')!.app_metadata, { role: 'editor', tenant_id: A });
+    assert.deepEqual(users.get('u-a')!.app_metadata, { role: 'editor', tenant_id: A, sites: { [A]: 'editor' } });
+  });
+
+  it('lists agency members as this site sees them and changes only their role here', async () => {
+    const { admin, users } = fakeAuth();
+    // Active on site B, also a designer on site A.
+    users.set('u-ag', { id: 'u-ag', email: 'ag@x.hu', app_metadata: { tenant_id: B, role: 'owner', sites: { [A]: 'designer', [B]: 'owner' } } });
+    const listed = (await admin.listUsers()).data.users.find((u: { id: string }) => u.id === 'u-ag');
+    assert.equal(listed.app_metadata.role, 'designer');
+    assert.equal(listed.app_metadata.tenant_id, A);
+    await admin.updateUserById('u-ag', { app_metadata: { role: 'admin' } });
+    const meta = users.get('u-ag')!.app_metadata;
+    assert.equal(meta.tenant_id, B, 'their active site stays');
+    assert.equal(meta.role, 'owner', 'their role on the active site stays');
+    assert.deepEqual(meta.sites, { [A]: 'admin', [B]: 'owner' });
+  });
+
+  it('removes only the membership of someone who has other sites', async () => {
+    const { admin, users, deleted } = fakeAuth();
+    users.set('u-ag', { id: 'u-ag', email: 'ag@x.hu', app_metadata: { tenant_id: A, role: 'designer', sites: { [A]: 'designer', [B]: 'owner' } } });
+    await admin.deleteUser('u-ag');
+    assert.deepEqual(deleted, []);
+    assert.deepEqual(users.get('u-ag')!.app_metadata, { tenant_id: B, role: 'owner', sites: { [B]: 'owner' } });
+    await admin.deleteUser('u-a');
+    assert.deepEqual(deleted, ['u-a'], 'an account with only this site is deleted as before');
+  });
+
+  it('does not list agency staff who are not members, so a site cannot remove them', async () => {
+    const { admin, users } = fakeAuth();
+    users.set('u-staff', { id: 'u-staff', email: 's@x.hu', app_metadata: { tenant_id: A, role: 'owner', sites: {}, agency_id: B, agency_role: 'owner' } });
+    const ids = (await admin.listUsers()).data.users.map((u: { id: string }) => u.id);
+    assert.ok(!ids.includes('u-staff'));
+    assert.ok((await admin.deleteUser('u-staff')).error);
+  });
+
+  it('adds an existing account as a member instead of inviting it again', async () => {
+    const { admin, users } = fakeAuth();
+    const res = await admin.inviteUserByEmail('b@x.hu');
+    assert.equal(res.error, null);
+    assert.deepEqual(users.get('u-b')!.app_metadata, { tenant_id: B, role: 'owner', sites: { [B]: 'owner', [A]: 'designer' } });
+    assert.equal(users.has('u-new'), false);
   });
 
   it('puts invited users into the tenant', async () => {
@@ -165,6 +205,55 @@ describe('auth admin scoping', () => {
     const { admin } = fakeAuth();
     assert.throws(() => admin.generateLink());
     assert.throws(() => admin.mfa());
+  });
+});
+
+describe('site memberships', () => {
+  it('reads legacy accounts as one membership', async () => {
+    const m = await import('./memberships');
+    assert.deepEqual(m.siteRoles({ tenant_id: A, role: 'owner' }), { [A]: 'owner' });
+    assert.deepEqual(m.siteRoles({}), {});
+    assert.deepEqual(m.siteRoles({ tenant_id: A, role: 'owner', sites: { [B]: 'editor', 'not-a-uuid': 'owner' } }), { [B]: 'editor' });
+  });
+
+  it('makes the first site active and keeps the active one when adding more', async () => {
+    const m = await import('./memberships');
+    const first = m.withMembership({}, A, 'owner');
+    assert.equal(first.tenant_id, A);
+    const second = m.withMembership(first, B, 'editor');
+    assert.equal(second.tenant_id, A);
+    assert.equal(second.role, 'owner');
+    assert.deepEqual(second.sites, { [A]: 'owner', [B]: 'editor' });
+  });
+
+  it('moves to the next site when the active one is removed, or clears it', async () => {
+    const m = await import('./memberships');
+    const both = { tenant_id: A, role: 'owner', sites: { [A]: 'owner', [B]: 'editor' } };
+    assert.deepEqual(m.withoutMembership(both, A), { tenant_id: B, role: 'editor', sites: { [B]: 'editor' } });
+    assert.deepEqual(m.withoutMembership({ tenant_id: A, role: 'owner' }, A), { tenant_id: null, role: null, sites: {} });
+  });
+
+  it('gives agency staff a role from their agency role', async () => {
+    const m = await import('./memberships');
+    assert.deepEqual(m.agencyOf({ agency_id: A, agency_role: 'admin' }), { agencyId: A, role: 'admin' });
+    assert.equal(m.agencyOf({ agency_id: 'x' }), null);
+    assert.equal(m.agencySiteRole('owner'), 'owner');
+    assert.equal(m.agencySiteRole('member'), 'designer');
+    assert.equal(m.hasOtherAccess({ tenant_id: A, role: 'owner', agency_id: B }, A), true);
+  });
+
+  it('turns a site name into an address', async () => {
+    const { slugify } = await import('./sites');
+    assert.equal(slugify('Kovács Pékség Kft.'), 'kovacs-pekseg-kft');
+    assert.equal(slugify('É'), 'site-e');
+  });
+
+  it('lets the site list through without an active site, but nothing else', async () => {
+    const { attachTenant } = await import('./proxy-tenancy');
+    const req = (path: string) => new NextRequest(new URL(path, 'https://app.yelly.hu'));
+    assert.equal(attachTenant(req('/ycode/api/sites'), { app_metadata: {} }), null);
+    assert.equal(attachTenant(req('/ycode/api/sites/switch'), { app_metadata: {} }), null);
+    assert.equal(attachTenant(req('/ycode/api/pages'), { app_metadata: {} })?.status, 403);
   });
 });
 

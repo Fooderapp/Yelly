@@ -130,7 +130,7 @@ GRANT ALL ON public.added_by_upstream TO service_role;
 \ir helpers.sql
 BEGIN; SELECT pg_temp.req('service_role', NULL);
 SET LOCAL client_min_messages = warning;
-SELECT public.yelly_apply_tenancy(ARRAY['migrations', 'migrations_lock', 'tenants', 'mcp_oauth_clients']);
+SELECT public.yelly_apply_tenancy(ARRAY['migrations', 'migrations_lock', 'tenants', 'agencies', 'mcp_oauth_clients']);
 COMMIT;
 SELECT set_config('yelly.a', :'a', false), set_config('yelly.b', :'b', false) \gset
 BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
@@ -164,6 +164,28 @@ BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM yelly_comments) = 1, 'alpha cannot see its comment';
   ASSERT (SELECT tenant_id FROM yelly_comments) = current_setting('yelly.a')::uuid, 'comment not stamped with tenant';
+END $$;
+ROLLBACK;
+
+\echo 13. agencies are global, and only the service role reads them
+BEGIN; SELECT pg_temp.req('service_role', NULL);
+INSERT INTO agencies (slug, name) VALUES ('pixel', 'Pixel Agency');
+UPDATE tenants SET agency_id = (SELECT id FROM agencies WHERE slug = 'pixel') WHERE id = current_setting('yelly.a')::uuid;
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agencies' AND column_name = 'tenant_id'), 'agencies got a tenant_id';
+END $$;
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  -- Either refused outright or no rows visible; never readable.
+  BEGIN ASSERT NOT EXISTS (SELECT 1 FROM agencies), 'a tenant request can read agencies';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN UPDATE agencies SET site_limit = 999 WHERE slug = 'pixel'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;
+BEGIN; SELECT pg_temp.req('service_role', NULL);
+DO $$ BEGIN
+  ASSERT (SELECT site_limit FROM agencies WHERE slug = 'pixel') = 10, 'a tenant request changed an agency';
 END $$;
 ROLLBACK;
 

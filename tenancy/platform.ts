@@ -9,8 +9,8 @@
 import { timingSafeEqual } from 'crypto';
 
 import { getPlatformSupabaseAdmin } from './supabase-server';
+import { siteRoles, withMembership } from './memberships';
 import { GLOBAL_TABLES } from './tenancy-sql';
-import { tenantIdOfUser } from './tenant-id';
 
 export interface Tenant {
   id: string;
@@ -19,11 +19,12 @@ export interface Tenant {
   status: 'active' | 'suspended';
   created_at: string;
   settings: { site_url?: string };
+  agency_id?: string | null;
   /** Emails of the tenant's owners (filled by listTenants). */
   owners?: string[];
 }
 
-const TENANT_COLUMNS = 'id, slug, name, status, created_at, settings';
+const TENANT_COLUMNS = 'id, slug, name, status, created_at, settings, agency_id';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -76,9 +77,9 @@ export async function listTenants(): Promise<Tenant[]> {
   const { data: list } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
   const owners = new Map<string, string[]>();
   for (const user of list?.users ?? []) {
-    const tid = tenantIdOfUser(user);
-    if (tid && user.app_metadata?.role === 'owner' && user.email) {
-      owners.set(tid, [...(owners.get(tid) ?? []), user.email]);
+    if (!user.email) continue;
+    for (const [tid, role] of Object.entries(siteRoles(user.app_metadata))) {
+      if (role === 'owner') owners.set(tid, [...(owners.get(tid) ?? []), user.email]);
     }
   }
   return (data as Tenant[]).map((t) => ({ ...t, owners: owners.get(t.id) ?? [] }));
@@ -105,6 +106,8 @@ export async function createTenant(input: {
   ownerEmail: string;
   siteUrl?: string;
   redirectTo?: string;
+  /** Put the site under this agency. */
+  agencyId?: string | null;
 }): Promise<{ tenant: Tenant; invited: boolean }> {
   const slug = input.slug?.trim().toLowerCase();
   const name = input.name?.trim();
@@ -118,13 +121,11 @@ export async function createTenant(input: {
 
   const client = await admin();
 
-  // Refuse early if the owner already belongs to another workspace.
+  // An existing account (with or without sites) becomes this site's owner
+  // as an extra membership; its current site stays active.
   const { data: list, error: listError } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
   if (listError) throw new PlatformError(listError.message, 500);
   const existing = list.users.find((u) => u.email?.toLowerCase() === email);
-  if (existing && tenantIdOfUser(existing)) {
-    throw new PlatformError('This email already belongs to a workspace', 409);
-  }
 
   const { data: tenantId, error: createError } = await client.rpc('yelly_create_tenant', {
     p_slug: slug,
@@ -135,8 +136,11 @@ export async function createTenant(input: {
     throw new PlatformError(taken ? 'This slug is taken' : createError.message, taken ? 409 : 500);
   }
 
-  if (siteUrl) {
-    await client.from('tenants').update({ settings: { site_url: siteUrl } }).eq('id', tenantId);
+  if (siteUrl || input.agencyId) {
+    await client.from('tenants').update({
+      ...(siteUrl ? { settings: { site_url: siteUrl } } : {}),
+      ...(input.agencyId ? { agency_id: input.agencyId } : {}),
+    }).eq('id', tenantId);
   }
 
   let userId = existing?.id;
@@ -155,7 +159,7 @@ export async function createTenant(input: {
   }
 
   const { error: linkError } = await client.auth.admin.updateUserById(userId, {
-    app_metadata: { ...(existing?.app_metadata ?? {}), tenant_id: tenantId, role: 'owner' },
+    app_metadata: withMembership(existing?.app_metadata, tenantId, 'owner'),
   });
   if (linkError) throw new PlatformError(linkError.message, 500);
 
