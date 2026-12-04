@@ -474,6 +474,19 @@ describe('MCP broadcast cache', () => {
   });
 });
 
+describe('builder session cookie', () => {
+  it('keeps every Supabase client on one cookie name that sites cannot set', async () => {
+    const { createServerClient, AUTH_COOKIE_NAME, authCookieOptions } = await import('./supabase-ssr');
+    const client = createServerClient('https://x.supabase.co', 'anon', {
+      cookies: { getAll: () => [], setAll: () => {} },
+      cookieOptions: { name: 'something-else' },
+    });
+    assert.equal((client.auth as unknown as { storageKey: string }).storageKey, AUTH_COOKIE_NAME);
+    assert.equal(AUTH_COOKIE_NAME, 'yelly-auth', 'plain name outside production');
+    assert.equal(authCookieOptions().path, '/');
+  });
+});
+
 describe('custom domains', () => {
   it('reads what people type as a hostname', async () => {
     const { normalizeHostname } = await import('./hosting/hostnames');

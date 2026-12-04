@@ -24,6 +24,9 @@
       }
     ],
     "paths": {
+      "@supabase/ssr": [
+        "./tenancy/supabase-ssr"
+      ],
       "@/lib/settings-nav-items": [
         "./tenancy/settings-nav-items"
       ],
