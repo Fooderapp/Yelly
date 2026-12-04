@@ -242,6 +242,12 @@ describe('site memberships', () => {
     assert.equal(m.hasOtherAccess({ tenant_id: A, role: 'owner', agency_id: B }, A), true);
   });
 
+  it('keeps the sites zone’s own names away from sites', async () => {
+    const { isReservedSlug } = await import('./tenant-id');
+    for (const slug of ['www', 'cname', 'fallback', 'app', 'API']) assert.equal(isReservedSlug(slug), true, slug);
+    assert.equal(isReservedSlug('kovacs-pekseg'), false);
+  });
+
   it('turns a site name into an address', async () => {
     const { slugify } = await import('./sites');
     assert.equal(slugify('Kovács Pékség Kft.'), 'kovacs-pekseg-kft');

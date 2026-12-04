@@ -18,7 +18,7 @@ import {
 } from './memberships';
 import { PlatformError } from './platform';
 import { getPlatformSupabaseAdmin } from './supabase-server';
-import { isTenantId, tenantIdOfUser } from './tenant-id';
+import { isReservedSlug, isTenantId, tenantIdOfUser } from './tenant-id';
 
 export interface SiteSummary {
   id: string;
@@ -166,7 +166,9 @@ export async function createAgencySite(userId: string, input: { name: string; sl
   const name = input.name?.trim();
   if (!name) throw new PlatformError('Give the site a name');
   let slug = (input.slug?.trim().toLowerCase() || slugify(name));
-  if (!SLUG_RE.test(slug) || slug === 'template') throw new PlatformError('The address may use a-z, 0-9 and -');
+  if (!input.slug && isReservedSlug(slug)) slug = `${slug}-site`;
+  if (!SLUG_RE.test(slug)) throw new PlatformError('The address may use a-z, 0-9 and -');
+  if (isReservedSlug(slug)) throw new PlatformError(`"${slug}" is reserved, choose another address`);
 
   let tenantId: string | null = null;
   for (let attempt = 0; attempt < 4 && !tenantId; attempt++) {

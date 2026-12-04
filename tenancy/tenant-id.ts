@@ -27,3 +27,16 @@ export function channelPrefix(tenantId: string | null | undefined, userId?: stri
   if (tenantId) return `t:${tenantId}:`;
   return `u:${userId ?? 'anon'}:`;
 }
+
+/**
+ * Site addresses (<slug>.<sites domain>) a site may not take: the sites
+ * zone's own records and names that look official.
+ */
+export const RESERVED_SLUGS = new Set([
+  'template', 'www', 'app', 'api', 'admin', 'cname', 'fallback', 'mail', 'smtp', 'ftp',
+  'ns1', 'ns2', 'status', 'help', 'support', 'docs', 'blog', 'yelly', 'platform', 'login', 'auth', 'cdn', 'static', 'assets',
+]);
+
+export function isReservedSlug(slug: string): boolean {
+  return RESERVED_SLUGS.has(slug.toLowerCase());
+}

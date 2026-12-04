@@ -10,6 +10,7 @@ import { timingSafeEqual } from 'crypto';
 
 import { getPlatformSupabaseAdmin } from './supabase-server';
 import { siteRoles, withMembership } from './memberships';
+import { isReservedSlug } from './tenant-id';
 import { GLOBAL_TABLES } from './tenancy-sql';
 
 export interface Tenant {
@@ -112,9 +113,10 @@ export async function createTenant(input: {
   const slug = input.slug?.trim().toLowerCase();
   const name = input.name?.trim();
   const email = input.ownerEmail?.trim().toLowerCase();
-  if (!slug || !SLUG_RE.test(slug) || slug === 'template') {
+  if (!slug || !SLUG_RE.test(slug)) {
     throw new PlatformError('slug must be 2-63 characters: a-z, 0-9 and -');
   }
+  if (isReservedSlug(slug)) throw new PlatformError(`"${slug}" is reserved, choose another slug`);
   if (!name) throw new PlatformError('name is required');
   if (!email || !EMAIL_RE.test(email)) throw new PlatformError('ownerEmail is invalid');
   const siteUrl = normalizeSiteUrl(input.siteUrl);
