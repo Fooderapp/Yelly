@@ -80,6 +80,13 @@ button:disabled { opacity: .5; cursor: default; }
 .pages { display: flex; gap: 6px; flex-wrap: wrap; }
 .pages button { padding: 4px 10px; font-size: 12px; }
 .note { font-size: 12px; color: var(--muted); }
+.seg { display: inline-flex; background: var(--card); border-radius: 10px; padding: 2px; }
+.seg button { background: transparent; padding: 5px 10px; }
+.seg button.on, .pages button.on { background: var(--line); }
+.panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.panel textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; resize: vertical; }
+.reply { font-size: 12px; padding-left: 10px; border-left: 2px solid var(--line); }
+label.muted { display: inline-flex; gap: 6px; align-items: center; }
 `;
 
 function page(body: string, script: string): string {
@@ -121,39 +128,100 @@ async function pick(id) {
 yelly.onResult = (result) => { state = result.structuredContent || null; render(); };
 `);
 
-/** Site card: live preview, pages, unpublished changes, Publish and Open editor. */
+/**
+ * Site card: the site in a frame (draft preview or live), its pages,
+ * unpublished changes, Publish and Open in editor; in the draft, comment
+ * mode: click an element, write, and the comment is saved (it shows in the
+ * editor too) and handed to the AI.
+ */
 export const SITE_VIEW_HTML = page(`<div class="wrap" id="root"><div class="muted">Loading…</div></div>`, `
 const root = document.getElementById('root');
-let state = null; let path = '/';
+let state = null; let view = 'draft'; let path = '/'; let commenting = false; let pick = null; let openThread = null; let busy = false;
+const frame = () => document.getElementById('frame');
+const toFrame = (msg) => { const f = frame(); if (f && f.contentWindow) f.contentWindow.postMessage(Object.assign({ source: 'yelly-card' }, msg), '*'); };
+const pageFor = (p) => (state.pages || []).find((x) => x.path === p) || null;
+const pinsFor = (p) => { const pg = pageFor(p); return (state.comments || []).filter((c) => pg && c.page_id === pg.id && c.layer_id).map((c) => ({ id: c.id, n: c.n, layer_id: c.layer_id, anchor: c.anchor })); };
+const srcFor = () => view === 'draft' && state.preview_url ? state.preview_url + (path === '/' ? '' : path) : (state.url ? state.url + path : '');
+function syncFrame() {
+  toFrame({ type: 'comment-mode', on: commenting && view === 'draft' });
+  toFrame({ type: 'pins', pins: view === 'draft' ? pinsFor(path) : [] });
+  toFrame({ type: 'draft-pin', layerId: pick ? pick.layerId : null, anchor: pick ? pick.anchor : null });
+}
 function render() {
   if (!state) return;
-  const s = state;
-  const pending = s.unpublished || 0;
+  const s = state; const pending = s.unpublished || 0; const src = srcFor();
+  const openCount = (s.comments || []).length;
   root.innerHTML = '<div class="head"><div><div class="title">' + esc(s.name) + '</div><div class="url">' + esc((s.url || '').replace(/^https?:\\/\\//, '')) + '</div></div>'
     + '<div class="row">' + (pending ? '<span class="badge warn">' + pending + ' unpublished change' + (pending === 1 ? '' : 's') + '</span>' : (s.published ? '<span class="badge">Up to date</span>' : '<span class="badge warn">Not published yet</span>')) + '</div></div>'
-    + (s.published && s.url ? '<iframe class="frame" id="frame" src="' + esc(s.url + path) + '"></iframe>' : '<div class="note">Publish once to see the live site here.</div>')
-    + (s.pages && s.pages.length > 1 ? '<div class="pages">' + s.pages.map((p) => '<button data-path="' + esc(p.path) + '">' + esc(p.name) + '</button>').join('') + '</div>' : '')
+    + '<div class="row"><div class="seg">' + (s.preview_url ? '<button data-view="draft" class="' + (view === 'draft' ? 'on' : '') + '">Draft</button>' : '') + (s.url && s.published ? '<button data-view="live" class="' + (view === 'live' ? 'on' : '') + '">Live</button>' : '') + '</div>'
+    + (view === 'draft' && s.preview_url ? '<button id="comment" class="' + (commenting ? 'primary' : '') + '">' + (commenting ? 'Click an element…' : 'Comment') + (openCount ? ' · ' + openCount : '') + '</button>' : '') + '</div>'
+    + (src ? '<iframe class="frame" id="frame" src="' + esc(src) + '"></iframe>' : '<div class="note">Publish once to see the live site here.</div>')
+    + (pick ? '<div class="panel"><div class="muted">Comment on ' + esc(pick.element.name) + (pick.element.text ? ' · “' + esc(pick.element.text.slice(0, 60)) + '”' : '') + '</div>'
+      + '<textarea id="body" rows="3" placeholder="What should change here?"></textarea>'
+      + '<div class="row"><label class="muted"><input type="checkbox" id="toai" checked> Send to the AI now</label><span style="flex:1"></span><button id="cancel">Cancel</button><button class="primary" id="send">Comment</button></div></div>' : '')
+    + (openThread ? '<div class="panel"><div class="row"><b>#' + openThread.n + '</b><span class="muted">' + esc(openThread.author) + '</span><span style="flex:1"></span><button id="closethread">Close</button></div>'
+      + '<div>' + esc(openThread.body) + '</div>' + (openThread.replies || []).map((r) => '<div class="reply"><span class="muted">' + esc(r.from_ai ? 'AI' : r.author) + ':</span> ' + esc(r.body) + '</div>').join('')
+      + '<div class="row"><button class="primary" id="askai">Ask AI to fix</button></div></div>' : '')
+    + (s.pages && s.pages.length > 1 ? '<div class="pages">' + s.pages.map((p) => '<button data-path="' + esc(p.path) + '" class="' + (p.path === path ? 'on' : '') + '">' + esc(p.name) + '</button>').join('') + '</div>' : '')
     + '<div class="row"><button class="primary" id="publish"' + (pending || !s.published ? '' : ' disabled') + '>Publish</button>'
     + '<button id="editor">Open in editor</button>' + (s.url ? '<button id="open">Open site</button>' : '') + '</div><div class="note" id="note"></div>';
-  root.querySelectorAll('[data-path]').forEach((el) => el.addEventListener('click', () => { path = el.dataset.path; const f = document.getElementById('frame'); if (f) f.src = s.url + path; }));
+  root.querySelectorAll('[data-view]').forEach((el) => el.onclick = () => { view = el.dataset.view; if (view === 'live') { commenting = false; pick = null; } render(); });
+  root.querySelectorAll('[data-path]').forEach((el) => el.onclick = () => { path = el.dataset.path; pick = null; render(); });
+  const c = document.getElementById('comment'); if (c) c.onclick = () => { commenting = !commenting; if (!commenting) pick = null; render(); };
+  const cancel = document.getElementById('cancel'); if (cancel) cancel.onclick = () => { pick = null; render(); };
+  const send = document.getElementById('send'); if (send) send.onclick = sendComment;
+  const body = document.getElementById('body'); if (body) { body.focus(); body.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendComment(); }; }
+  const close = document.getElementById('closethread'); if (close) close.onclick = () => { openThread = null; render(); };
+  const ask = document.getElementById('askai'); if (ask) ask.onclick = () => askAi(openThread);
   document.getElementById('editor').onclick = () => yelly.openLink(s.editor_url);
   const open = document.getElementById('open'); if (open) open.onclick = () => yelly.openLink(s.url + path);
   document.getElementById('publish').onclick = publish;
+  const f = frame(); if (f) f.onload = syncFrame;
+}
+function note(text) { const n = document.getElementById('note'); if (n) n.textContent = text; }
+function askAi(t) {
+  const pg = (state.pages || []).find((p) => p.id === t.page_id);
+  yelly.say('Please work on comment #' + t.n + ' (id ' + t.id + ')' + (pg ? ' on the page "' + pg.name + '"' : '') + ': "' + t.body + '". Make the change, reply to the comment, resolve it, then show the site.');
+}
+async function sendComment() {
+  const text = (document.getElementById('body').value || '').trim();
+  if (!text || busy || !pick) return;
+  const toAi = document.getElementById('toai').checked;
+  const pg = pageFor(pick.path);
+  if (!pg) { note('This page can not take comments here; use the editor.'); return; }
+  busy = true; note('Saving…');
+  try {
+    const result = await yelly.callTool('add_comment', { page_id: pg.id, layer_id: pick.layerId || undefined, body: text, anchor: pick.anchor, element: pick.element });
+    if (result && result.isError) throw new Error(textOf(result));
+    const created = (result && result.structuredContent) || {};
+    const thread = { id: created.id, n: (state.comments || []).length + 1, page_id: pg.id, layer_id: pick.layerId, anchor: pick.anchor, body: text, author: created.author || 'You', replies: [] };
+    state.comments = (state.comments || []).concat([thread]);
+    pick = null; commenting = false; busy = false;
+    render(); note('Comment saved. It shows in the editor too.');
+    if (toAi) askAi(thread);
+  } catch (e) {
+    busy = false; note('Could not save: ' + (e && e.message ? e.message : e));
+  }
 }
 async function publish() {
   const btn = document.getElementById('publish'); btn.disabled = true;
-  document.getElementById('note').textContent = 'Publishing…';
+  note('Publishing…');
   try {
     const result = await yelly.callTool('publish', {});
     if (result && result.isError) throw new Error(textOf(result));
     state.unpublished = 0; state.published = true;
-    render();
-    document.getElementById('note').textContent = 'Published. The live site is updated.';
-    const f = document.getElementById('frame'); if (f) f.src = state.url + path + (path.includes('?') ? '&' : '?') + 'v=' + Date.now();
+    render(); note('Published. The live site is updated.');
   } catch (e) {
-    btn.disabled = false;
-    document.getElementById('note').textContent = 'Could not publish: ' + (e && e.message ? e.message : e);
+    btn.disabled = false; note('Could not publish: ' + (e && e.message ? e.message : e));
   }
 }
-yelly.onResult = (result) => { state = result.structuredContent || null; render(); };
+window.addEventListener('message', (event) => {
+  const m = event.data; const f = frame();
+  if (!m || m.source !== 'yelly-preview' || !f || event.source !== f.contentWindow) return;
+  if (m.type === 'ready') { path = m.path || '/'; syncFrame(); root.querySelectorAll('[data-path]').forEach((el) => el.classList.toggle('on', el.dataset.path === path)); }
+  else if (m.type === 'pick') { pick = m; openThread = null; const top = document.documentElement.scrollTop; render(); document.documentElement.scrollTop = top; }
+  else if (m.type === 'open-thread') { openThread = (state.comments || []).find((c) => c.id === m.id) || null; pick = null; render(); }
+  else if (m.type === 'open-link' && m.url) yelly.openLink(m.url);
+});
+yelly.onResult = (result) => { state = result.structuredContent || null; if (state && !state.preview_url) view = 'live'; render(); };
 `);

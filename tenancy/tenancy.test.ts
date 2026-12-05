@@ -521,7 +521,8 @@ describe('account-wide AI connector', () => {
         if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
       }
     }
-    assert.deepEqual(Object.keys(tools).sort(), ['list_sites', 'select_site', 'show_site']);
+    assert.deepEqual(Object.keys(tools).sort(), ['add_comment', 'list_sites', 'select_site', 'show_site']);
+    assert.deepEqual((tools.add_comment._meta as { ui?: { visibility?: string[] } })?.ui?.visibility, ['app'], 'only the site card adds comments');
     assert.equal(tools.list_sites._meta?.ui?.resourceUri, 'ui://yelly/sites.html');
     assert.equal(tools.show_site._meta?.ui?.resourceUri, 'ui://yelly/site.html');
     assert.deepEqual(resources, { 'ui://yelly/sites.html': 'text/html;profile=mcp-app', 'ui://yelly/site.html': 'text/html;profile=mcp-app' });
@@ -562,6 +563,60 @@ describe('account-wide AI connector', () => {
     const { siteUrl } = await import('./connector/mcp-tools');
     assert.equal(siteUrl({ slug: 'berc', settings: null }, 'yelly.hu'), 'https://berc.yelly.hu');
     assert.equal(siteUrl({ slug: 'berc', settings: { site_url: 'https://www.berc.hu/' } }, 'yelly.hu'), 'https://www.berc.hu');
+  });
+});
+
+describe('signed draft previews for the chat card', () => {
+  const secret = 'test-secret';
+
+  it('signs a site and an expiry, and rejects tampering, other secrets and old links', async () => {
+    const { createPreviewToken, verifyPreviewToken } = await import('./connector/preview-link');
+    const now = Date.parse('2026-12-05T18:00:00Z');
+    const token = createPreviewToken(A, secret, now);
+    assert.equal(verifyPreviewToken(token, secret, now), A);
+    assert.equal(verifyPreviewToken(token, 'other', now), null);
+    assert.equal(verifyPreviewToken(token, secret, now + 61 * 60_000), null, 'expires after an hour');
+    const [payload, sig] = token.split('.');
+    const forged = Buffer.from(`${B}.${Math.floor(now / 1000) + 3600}`).toString('base64url');
+    assert.equal(verifyPreviewToken(`${forged}.${sig}`, secret, now), null);
+    assert.equal(verifyPreviewToken(`${payload}.${sig}.x`, secret, now), null);
+  });
+
+  it('derives the secret from the service key unless one is set', async () => {
+    const { previewSecret } = await import('./connector/preview-link');
+    assert.equal(previewSecret({ YELLY_PREVIEW_SECRET: ' s ' }, 'key'), 's');
+    assert.equal(previewSecret({}, 'key')?.length, 64);
+    assert.notEqual(previewSecret({}, 'key'), 'key');
+    assert.equal(previewSecret({}, null), null);
+  });
+
+  it('rewrites /yp/<token>/<path> to that site’s draft preview, nothing else', async () => {
+    const { createPreviewToken } = await import('./connector/preview-link');
+    const { previewRewrite } = await import('./proxy-tenancy');
+    const token = createPreviewToken(A, secret);
+    const req = new NextRequest(new URL(`/yp/${token}/rolunk?x=1`, 'https://yelly.hu'));
+    const res = await previewRewrite(req, async () => secret);
+    assert.ok(res);
+    assert.equal(new URL(res!.headers.get('x-middleware-rewrite')!).pathname, '/ycode/preview/rolunk');
+    assert.equal(req.headers.get('x-tenant-id'), A);
+    const root = await previewRewrite(new NextRequest(new URL(`/yp/${token}`, 'https://yelly.hu')), async () => secret);
+    assert.equal(new URL(root!.headers.get('x-middleware-rewrite')!).pathname, '/ycode/preview');
+    assert.equal((await previewRewrite(new NextRequest(new URL('/yp/bad/x', 'https://yelly.hu')), async () => secret))?.status, 401);
+    assert.equal((await previewRewrite(new NextRequest(new URL(`/yp/${token}/x`, 'https://yelly.hu'), { method: 'POST' }), async () => secret))?.status, 405);
+    assert.equal(await previewRewrite(new NextRequest(new URL('/ycode/preview/x', 'https://yelly.hu')), async () => secret), null);
+  });
+
+  it('keeps links inside the signed preview and sends outside links to the host', async () => {
+    const { previewPrefix, previewHref } = await import('./ui/preview/PreviewBridge');
+    assert.deepEqual(previewPrefix('/yp/tok/rolunk'), { prefix: '/yp/tok', path: '/rolunk' });
+    assert.deepEqual(previewPrefix('/yp/tok'), { prefix: '/yp/tok', path: '/' });
+    assert.equal(previewPrefix('/ycode/preview/x'), null);
+    const o = 'https://yelly.hu';
+    assert.deepEqual(previewHref('/ycode/preview/kapcsolat#form', '/yp/tok', o), { internal: '/yp/tok/kapcsolat#form' });
+    assert.deepEqual(previewHref('/', '/yp/tok', o), { internal: '/yp/tok' });
+    assert.deepEqual(previewHref('https://instagram.com/x', '/yp/tok', o), { external: 'https://instagram.com/x' });
+    assert.equal(previewHref('/ycode/settings', '/yp/tok', o), null);
+    assert.equal(previewHref('mailto:a@b.hu', '/yp/tok', o), null);
   });
 });
 

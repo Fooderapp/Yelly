@@ -18,6 +18,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getSupabaseConfig } from '@/lib/supabase-server';
 
 import { ACCOUNT_TOKEN_HEADER } from './connector/account-tokens';
+import { PREVIEW_PREFIX, parsePreviewPath, previewSecret, verifyPreviewToken } from './connector/preview-link';
 import { attachAssetTenant } from './proxy-assets';
 import { attachCredentialTenant } from './proxy-mcp';
 
@@ -56,7 +57,8 @@ function isSitePage(pathname: string): boolean {
     && !pathname.startsWith('/_next')
     && !pathname.startsWith('/api')
     && !pathname.startsWith('/a/') // asset proxy, used by the builder canvas
-    && !pathname.startsWith('/.well-known/'); // MCP OAuth discovery
+    && !pathname.startsWith('/.well-known/') // MCP OAuth discovery
+    && !pathname.startsWith(PREVIEW_PREFIX); // signed draft previews for the AI chat
 }
 
 export function prepareTenancy(request: NextRequest): NextResponse | null {
@@ -101,6 +103,37 @@ export function needsTenantSession(request: NextRequest): boolean {
 
 export function isSitesApi(pathname: string): boolean {
   return pathname === '/ycode/api/sites' || pathname.startsWith('/ycode/api/sites/');
+}
+
+async function previewSecretFromConfig(): Promise<string | null> {
+  const config = await getSupabaseConfig().catch(() => null);
+  return previewSecret(process.env, config?.serviceRoleKey ?? null);
+}
+
+/**
+ * /yp/<token>/<path> → the draft preview of the token's site. Only GET, only
+ * preview pages; the rewritten request skips the session check because the
+ * token already proves which site it may show.
+ */
+export async function previewRewrite(request: NextRequest, secretSource = previewSecretFromConfig): Promise<NextResponse | null> {
+  const parsed = parsePreviewPath(request.nextUrl.pathname);
+  if (!parsed) return null;
+  if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, 'Method not allowed');
+  const secret = await secretSource();
+  const tenantId = secret ? verifyPreviewToken(parsed.token, secret) : null;
+  if (!tenantId) {
+    return new NextResponse('This preview link has expired. Ask the AI to show the site again.', {
+      status: 401, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  request.headers.set(TENANT_HEADER, tenantId);
+  const url = request.nextUrl.clone();
+  url.pathname = parsed.previewPath;
+  const response = NextResponse.rewrite(url, { request: { headers: request.headers } });
+  response.headers.set('cache-control', 'no-store');
+  response.headers.set('referrer-policy', 'no-referrer');
+  response.headers.set('x-robots-tag', 'noindex');
+  return response;
 }
 
 /** Set the tenant header from the signed-in user, or refuse the request. */
@@ -166,6 +199,10 @@ export async function applySessionTenancy(
   request: NextRequest,
   isPlatformAdmin: (email: string | undefined) => boolean,
 ): Promise<NextResponse | null> {
+  // Signed draft preview (AI chat's site card): rewrite to the site's preview.
+  const preview = await previewRewrite(request);
+  if (preview) return preview;
+
   // MCP and OAuth token requests carry a credential, not a session.
   await attachCredentialTenant(request);
   // Asset proxy URLs carry the asset id, which says whose file it is.

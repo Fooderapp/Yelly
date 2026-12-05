@@ -89,6 +89,18 @@ unpublished changes, Publish, Open in editor → `/ycode?site=<id>`, which the
 site switcher opens). Plain HTML with a small inlined JSON-RPC bridge
 (protocol 2026-01-26); hosts without MCP Apps show the tools' text.
 
+**Draft preview and comments in the card**: the card frames Ycode's own
+draft preview through a signed link, `/yp/<token>/<path>`
+(`connector/preview-link.ts`: site + 1 h expiry, HMAC with
+YELLY_PREVIEW_SECRET or a key derived from the Supabase service key). The
+proxy verifies it and rewrites to `/ycode/preview/...` for that site
+without a session (GET only). `PreviewBridge` (mounted in upstream's preview
+layout, active only under `/yp/` in a frame) keeps navigation inside the
+signed preview and, in comment mode, reports the clicked element
+(`data-layer-id`, anchor) to the card and draws the open comments as pins.
+The card saves comments with `add_comment` (visible to the app only), so they
+appear in the editor as well, and hands them to the AI with a chat message.
+
 ## Comments
 
 Figma-style comments on the canvas (`ui/comments/`): press **C** (or the

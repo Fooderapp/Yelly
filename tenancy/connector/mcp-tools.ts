@@ -20,11 +20,15 @@ import { getUnpublishedLayerStylesCount } from '@/lib/repositories/layerStyleRep
 import { getUnpublishedPageChanges } from '@/lib/repositories/pageRepository';
 import { getSettingByKey } from '@/lib/repositories/settingsRepository';
 
+import { getSupabaseConfig } from '@/lib/supabase-server';
+
+import { createComment, listThreads } from '../comments/repository';
 import { getHostingConfig } from '../hosting/r2';
 import { listSites } from '../sites';
 import { getPlatformSupabaseAdmin, getTenantIdFromHeaders, getTenantSupabaseAdmin } from '../supabase-server';
 import { ACCOUNT_TOKEN_HEADER, selectSite } from './account-tokens';
 import { APP_MIME_TYPE, SITE_VIEW_HTML, SITE_VIEW_URI, SITES_VIEW_HTML, SITES_VIEW_URI } from './app-views';
+import { createPreviewToken, PREVIEW_PREFIX, previewSecret } from './preview-link';
 
 export const CONNECTOR_INSTRUCTIONS = `
 ## Sites (Yelly)
@@ -74,16 +78,22 @@ async function userOfToken(tokenId: string): Promise<string | null> {
   return (data?.user_id as string | undefined) ?? null;
 }
 
+async function previewUrl(tenantId: string, baseUrl: string): Promise<string | null> {
+  const config = await getSupabaseConfig().catch(() => null);
+  const secret = previewSecret(process.env, config?.serviceRoleKey ?? null);
+  return secret ? `${baseUrl}${PREVIEW_PREFIX}${createPreviewToken(tenantId, secret)}` : null;
+}
+
 /** Root-level pages of the current site with their paths, for the preview. */
-async function sitePages(tenantId: string): Promise<Array<{ name: string; path: string }>> {
+async function sitePages(tenantId: string): Promise<Array<{ id: string; name: string; path: string }>> {
   const client = await getTenantSupabaseAdmin(tenantId);
   if (!client) return [];
   const { data } = await client.from('pages')
-    .select('name, slug, is_index, page_folder_id, error_page, is_dynamic, order')
+    .select('id, name, slug, is_index, page_folder_id, error_page, is_dynamic, order')
     .eq('is_published', false).is('deleted_at', null).is('error_page', null).eq('is_dynamic', false)
     .is('page_folder_id', null).order('order');
   return (data ?? [])
-    .map((p) => ({ name: p.name as string, path: p.is_index ? '/' : `/${p.slug}` }))
+    .map((p) => ({ id: p.id as string, name: p.name as string, path: p.is_index ? '/' : `/${p.slug}` }))
     .sort((a, b) => (a.path === '/' ? -1 : b.path === '/' ? 1 : 0))
     .slice(0, 12);
 }
@@ -98,10 +108,10 @@ export function registerConnectorTools(server: McpServer): void {
   }));
 
   server.registerResource('Yelly site card', SITE_VIEW_URI, { mimeType: APP_MIME_TYPE }, async () => {
-    // The card shows the live site in a frame: allow the sites domain and this site's own domain.
-    const { tenantId } = await requestContext();
+    // The card frames the draft preview (builder) or the live site (sites domain, own domain).
+    const { tenantId, baseUrl } = await requestContext();
     const tenant = tenantId ? await tenantRow(tenantId) : null;
-    const frameDomains = [sitesDomain ? `https://*.${sitesDomain}` : null, tenant?.settings?.site_url ?? null]
+    const frameDomains = [baseUrl, sitesDomain ? `https://*.${sitesDomain}` : null, tenant?.settings?.site_url ?? null]
       .filter((d): d is string => !!d)
       .map((d) => d.replace(/\/+$/, ''));
     return {
@@ -197,13 +207,20 @@ export function registerConnectorTools(server: McpServer): void {
         if (!tenantId) return failure(new Error('No site selected'));
         const tenant = await tenantRow(tenantId);
         if (!tenant) return failure(new Error('Site not found'));
-        const [publishedAt, pageChanges, components, styles, pages] = await Promise.all([
+        const [publishedAt, pageChanges, components, styles, pages, threads, preview] = await Promise.all([
           getSettingByKey('published_at').catch(() => null),
           getUnpublishedPageChanges().catch(() => []),
           getUnpublishedComponentsCount().catch(() => 0),
           getUnpublishedLayerStylesCount().catch(() => 0),
           sitePages(tenantId),
+          listThreads({ status: 'open' }).catch(() => []),
+          previewUrl(tenantId, baseUrl),
         ]);
+        const comments = threads.filter((t) => t.page_id).map((t, i) => ({
+          id: t.id, n: i + 1, page_id: t.page_id, layer_id: t.layer_id, anchor: t.anchor ?? {},
+          body: t.body, author: t.author_name,
+          replies: t.replies.map((r) => ({ author: r.author_name, from_ai: r.author_kind === 'ai', body: r.body })),
+        }));
         const unpublished = pageChanges.length + components + styles;
         const url = siteUrl(tenant, sitesDomain);
         const editorUrl = `${baseUrl}/ycode?site=${tenant.id}`;
@@ -213,9 +230,60 @@ export function registerConnectorTools(server: McpServer): void {
             type: 'text' as const,
             text: `${tenant.name}: ${url ?? 'no address yet'}. `
               + (published ? `${unpublished} unpublished change(s).` : 'Not published yet.')
+              + ` ${comments.length} open comment(s).`
               + ` Editor: ${editorUrl}`,
           }],
-          structuredContent: { id: tenant.id, name: tenant.name, url, editor_url: editorUrl, published, unpublished, pages },
+          structuredContent: {
+            id: tenant.id, name: tenant.name, url, editor_url: editorUrl, preview_url: preview,
+            published, unpublished, pages, comments,
+          },
+        };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    'add_comment',
+    {
+      title: 'Add comment',
+      description: 'Leave a comment on an element of a page (used by the site card when the person clicks an element). '
+        + 'It shows in the editor and in list_comments.',
+      inputSchema: {
+        page_id: z.string().describe('The page the element is on'),
+        layer_id: z.string().optional().describe('The element (layer id); omit for the whole page'),
+        body: z.string().min(1).max(5000).describe('What should change'),
+        anchor: z.object({ x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional() }).optional(),
+        element: z.object({ name: z.string().max(200).optional(), text: z.string().max(500).optional() }).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      // Only the site card calls this; the model works on comments with list/reply/resolve.
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    async ({ page_id, layer_id, body, anchor, element }) => {
+      try {
+        const { accountTokenId } = await requestContext();
+        const userId = accountTokenId ? await userOfToken(accountTokenId) : null;
+        let author = 'Chat';
+        if (userId) {
+          const client = await getPlatformSupabaseAdmin();
+          const { data } = client ? await client.auth.admin.getUserById(userId) : { data: null };
+          author = data?.user?.email ?? author;
+        }
+        const comment = await createComment({
+          body,
+          pageId: page_id,
+          layerId: layer_id ?? null,
+          anchor: anchor ?? {},
+          layerSnapshot: { name: element?.name, text: element?.text },
+          authorKind: 'user',
+          authorId: userId,
+          authorName: author,
+        });
+        return {
+          content: [{ type: 'text' as const, text: `Comment ${comment.id} saved.` }],
+          structuredContent: { id: comment.id, author },
         };
       } catch (error) {
         return failure(error);
