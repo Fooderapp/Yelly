@@ -130,7 +130,7 @@ GRANT ALL ON public.added_by_upstream TO service_role;
 \ir helpers.sql
 BEGIN; SELECT pg_temp.req('service_role', NULL);
 SET LOCAL client_min_messages = warning;
-SELECT public.yelly_apply_tenancy(ARRAY['migrations', 'migrations_lock', 'tenants', 'agencies', 'mcp_oauth_clients']);
+SELECT public.yelly_apply_tenancy(ARRAY['migrations', 'migrations_lock', 'tenants', 'agencies', 'yelly_account_tokens', 'mcp_oauth_clients']);
 COMMIT;
 SELECT set_config('yelly.a', :'a', false), set_config('yelly.b', :'b', false) \gset
 BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
@@ -230,6 +230,15 @@ ROLLBACK;
 BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.b'));
 DO $$ BEGIN
   ASSERT (SELECT value #>> '{}' FROM settings WHERE key = 'published_css') = 'b1', 'beta css wrong';
+END $$;
+ROLLBACK;
+
+\echo 16. account connector tokens are global and readable only by the service role
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'yelly_account_tokens' AND column_name = 'tenant_id'), 'account tokens got a tenant_id';
+  BEGIN ASSERT NOT EXISTS (SELECT 1 FROM yelly_account_tokens), 'a tenant request can read account tokens';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 ROLLBACK;
 

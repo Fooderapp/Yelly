@@ -17,6 +17,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { getSupabaseConfig } from '@/lib/supabase-server';
 
+import { ACCOUNT_TOKEN_HEADER } from './connector/account-tokens';
 import { attachAssetTenant } from './proxy-assets';
 import { attachCredentialTenant } from './proxy-mcp';
 
@@ -61,6 +62,7 @@ function isSitePage(pathname: string): boolean {
 export function prepareTenancy(request: NextRequest): NextResponse | null {
   // Only proxy.ts may set these.
   request.headers.delete(TENANT_HEADER);
+  request.headers.delete(ACCOUNT_TOKEN_HEADER);
   request.headers.delete('x-pathname');
 
   const { pathname } = request.nextUrl;

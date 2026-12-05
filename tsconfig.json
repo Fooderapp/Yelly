@@ -24,6 +24,9 @@
       }
     ],
     "paths": {
+      "@/lib/repositories/mcpTokenRepository": [
+        "./tenancy/mcp-token-repository"
+      ],
       "@supabase/ssr": [
         "./tenancy/supabase-ssr"
       ],

@@ -474,6 +474,97 @@ describe('MCP broadcast cache', () => {
   });
 });
 
+describe('account-wide AI connector', () => {
+  it('makes long random tokens with a recognisable prefix and stores only a hash', async () => {
+    const { generateToken, isAccountToken, hashToken } = await import('./connector/account-tokens');
+    const a = generateToken();
+    const b = generateToken();
+    assert.match(a, /^yelly_[A-Za-z0-9]{32}$/);
+    assert.notEqual(a, b);
+    assert.equal(isAccountToken(a), true);
+    assert.equal(isAccountToken('yelly_short'), false);
+    assert.equal(isAccountToken('ycode_mcp_abc'), false);
+    assert.equal(hashToken(a).length, 64);
+  });
+
+  it('reads the MCP token from the URL or the Bearer header', async () => {
+    const { mcpTokenOf } = await import('./proxy-mcp');
+    const url = (path: string, auth?: string) => new NextRequest(new URL(path, 'https://yelly.hu'), auth ? { headers: { authorization: auth } } : undefined);
+    assert.equal(mcpTokenOf(url('/ycode/mcp/yelly_abc')), 'yelly_abc');
+    assert.equal(mcpTokenOf(url('/ycode/mcp', 'Bearer yelly_xyz')), 'yelly_xyz');
+    assert.equal(mcpTokenOf(url('/ycode/api/pages')), null);
+  });
+
+  it('strips a forged account header from incoming requests', async () => {
+    const { prepareTenancy } = await import('./proxy-tenancy');
+    const req = new NextRequest(new URL('/ycode/mcp/x', 'https://yelly.hu'), { headers: { 'x-yelly-account-token': 'forged' } });
+    prepareTenancy(req);
+    assert.equal(req.headers.get('x-yelly-account-token'), null);
+  });
+
+  it('registers the site tools with their MCP Apps views and wraps publish', async () => {
+    const { registerConnectorTools } = await import('./connector/mcp-tools');
+    const tools: Record<string, { _meta?: { ui?: { resourceUri?: string } } }> = {};
+    const resources: Record<string, unknown> = {};
+    const original = async () => ({ content: [{ type: 'text', text: 'published' }] });
+    const server = {
+      _registeredTools: { publish: { handler: original } } as Record<string, { handler: unknown }>,
+      registerTool: (name: string, config: { _meta?: { ui?: { resourceUri?: string } } }) => { tools[name] = config; },
+      registerResource: (name: string, uri: string, meta: { mimeType: string }) => { resources[uri] = meta.mimeType; },
+    };
+    const saved = { ...process.env };
+    Object.assign(process.env, { YELLY_R2_ACCOUNT_ID: 'a', YELLY_R2_ACCESS_KEY_ID: 'k', YELLY_R2_SECRET_ACCESS_KEY: 's', YELLY_SITES_DOMAIN: 'yelly.hu' });
+    try {
+      registerConnectorTools(server as never);
+    } finally {
+      for (const key of ['YELLY_R2_ACCOUNT_ID', 'YELLY_R2_ACCESS_KEY_ID', 'YELLY_R2_SECRET_ACCESS_KEY', 'YELLY_SITES_DOMAIN']) {
+        if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+      }
+    }
+    assert.deepEqual(Object.keys(tools).sort(), ['list_sites', 'select_site', 'show_site']);
+    assert.equal(tools.list_sites._meta?.ui?.resourceUri, 'ui://yelly/sites.html');
+    assert.equal(tools.show_site._meta?.ui?.resourceUri, 'ui://yelly/site.html');
+    assert.deepEqual(resources, { 'ui://yelly/sites.html': 'text/html;profile=mcp-app', 'ui://yelly/site.html': 'text/html;profile=mcp-app' });
+    assert.notEqual(server._registeredTools.publish.handler, original, 'publish also puts the site live on hosting');
+  });
+
+  it('ships views whose scripts parse and speak the MCP Apps protocol', async () => {
+    const { SITES_VIEW_HTML, SITE_VIEW_HTML } = await import('./connector/app-views');
+    for (const html of [SITES_VIEW_HTML, SITE_VIEW_HTML]) {
+      const script = html.match(/<script>([\s\S]*)<\/script>/)![1];
+      assert.doesNotThrow(() => new Function(script));
+      assert.match(script, /ui\/initialize/);
+      assert.match(script, /2026-01-26/);
+      assert.match(script, /ui\/notifications\/tool-result/);
+    }
+  });
+
+  it('lists the tools with their view to a real MCP client and serves the view HTML', async () => {
+    const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { registerConnectorTools } = await import('./connector/mcp-tools');
+    const server = new McpServer({ name: 'test', version: '1' });
+    registerConnectorTools(server);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'c', version: '1' });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const { tools } = await client.listTools();
+    const listSites = tools.find((t) => t.name === 'list_sites')!;
+    assert.deepEqual((listSites._meta as { ui?: { resourceUri?: string } })?.ui?.resourceUri, 'ui://yelly/sites.html');
+    const read = await client.readResource({ uri: 'ui://yelly/sites.html' });
+    assert.equal(read.contents[0].mimeType, 'text/html;profile=mcp-app');
+    assert.match(String((read.contents[0] as { text?: string }).text), /select_site/);
+    await client.close();
+  });
+
+  it('shows a site at its main domain, else its free address', async () => {
+    const { siteUrl } = await import('./connector/mcp-tools');
+    assert.equal(siteUrl({ slug: 'berc', settings: null }, 'yelly.hu'), 'https://berc.yelly.hu');
+    assert.equal(siteUrl({ slug: 'berc', settings: { site_url: 'https://www.berc.hu/' } }, 'yelly.hu'), 'https://www.berc.hu');
+  });
+});
+
 describe('uploaded files in R2', () => {
   const env = {
     YELLY_ASSETS_STORAGE: 'r2', YELLY_R2_ACCOUNT_ID: 'acc', YELLY_R2_ACCESS_KEY_ID: 'k', YELLY_R2_SECRET_ACCESS_KEY: 's', YELLY_SITES_DOMAIN: 'yelly.hu',

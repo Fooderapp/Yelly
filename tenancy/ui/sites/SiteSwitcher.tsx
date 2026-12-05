@@ -7,7 +7,7 @@
  * Hidden for accounts with only one site and no agency.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -24,6 +24,26 @@ export default function SiteSwitcher() {
   const [switching, setSwitching] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Links from the AI's site card open the editor on that site: /ycode?site=<id>.
+  useEffect(() => {
+    if (!data) return;
+    const params = new URLSearchParams(window.location.search);
+    const wanted = params.get('site');
+    if (!wanted) return;
+    const target = data.sites.find((s) => s.id === wanted && s.status === 'active');
+    if (target && !target.active) {
+      setSwitching(target.id);
+      openSite(target.id).catch((e) => {
+        setError(e instanceof Error ? e.message : 'Could not open the site');
+        setSwitching(null);
+      });
+      return;
+    }
+    params.delete('site');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+  }, [data]);
 
   if (!data) return null;
   const { sites, agency } = data;

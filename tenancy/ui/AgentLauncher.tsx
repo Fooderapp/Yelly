@@ -32,7 +32,7 @@ const PROMPTS = [
   'Check the site for broken links and missing alt texts, then fix them.',
 ];
 
-type Tab = 'chat' | 'code';
+type Tab = 'all' | 'site';
 
 function CopyField({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -69,7 +69,8 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
     setOpenState(value);
     onOpenChange?.(value);
   };
-  const [tab, setTab] = useState<Tab>('chat');
+  const [tab, setTab] = useState<Tab>('all');
+  const [connectors, setConnectors] = useState<Array<{ id: string; name: string; token_hint: string; last_used_at: string | null }>>([]);
   const [origin, setOrigin] = useState('');
   const [tokenUrl, setTokenUrl] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -109,20 +110,37 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
     setCreating(true);
     setError(null);
     try {
-      const response = await fetch('/ycode/api/mcp-tokens', {
+      const response = await fetch('/ycode/api/sites/connector', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: `AI connection ${new Date().toLocaleDateString()}` }),
+        body: JSON.stringify({ name: `AI connector ${new Date().toLocaleDateString()}` }),
       });
       const result = await response.json();
       if (!response.ok || !result.data?.mcp_url) throw new Error(result.error || 'Could not create the URL');
       setTokenUrl(result.data.mcp_url);
+      loadConnectors();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create the URL');
     } finally {
       setCreating(false);
     }
   };
+
+  const loadConnectors = () => {
+    fetch('/ycode/api/sites/connector')
+      .then((r) => r.json())
+      .then((r) => setConnectors(Array.isArray(r.data) ? r.data : []))
+      .catch(() => {});
+  };
+
+  const revoke = async (id: string) => {
+    await fetch(`/ycode/api/sites/connector?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    loadConnectors();
+  };
+
+  useEffect(() => {
+    if (open) loadConnectors();
+  }, [open]);
 
   if (hidden) return null;
 
@@ -154,7 +172,7 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
             </div>
 
             <div className="grid grid-cols-2 gap-1 rounded-lg bg-input p-1">
-              {([['chat', 'Claude / ChatGPT'], ['code', 'Cursor / Claude Code']] as const).map(([id, label]) => (
+              {([['all', 'All my sites'], ['site', 'This site only']] as const).map(([id, label]) => (
                 <Button
                   key={id} type="button"
                   size="xs" variant={tab === id ? 'secondary' : 'ghost'}
@@ -165,43 +183,64 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
               ))}
             </div>
 
-            {tab === 'chat' && (
-              <div className="flex flex-col gap-3">
-                <CopyField label="Connector URL" value={connectorUrl} />
-                <ol className="text-xs text-muted-foreground list-decimal pl-4 flex flex-col gap-1">
-                  <li>In Claude or ChatGPT, add a <span className="text-foreground">custom connector</span> and paste this URL.</li>
-                  <li>Sign in here when asked and approve access.</li>
-                  <li>Ask it to work on your site. Changes appear here live.</li>
-                </ol>
-              </div>
-            )}
-
-            {tab === 'code' && (
+            {tab === 'all' && (
               <div className="flex flex-col gap-3">
                 {tokenUrl ? (
                   <>
-                    <CopyField label="Your private MCP URL (shown once)" value={tokenUrl} />
-                    <CopyField label="Claude Code" value={`claude mcp add --transport http my-site ${tokenUrl}`} />
+                    <CopyField label="Your connector URL (shown once)" value={tokenUrl} />
+                    <ol className="text-xs text-muted-foreground list-decimal pl-4 flex flex-col gap-1">
+                      <li><span className="text-foreground">Claude / ChatGPT:</span> add a custom connector with this URL, no sign-in needed.</li>
+                      <li><span className="text-foreground">Cursor / Claude Desktop:</span> add an MCP server with this URL.</li>
+                      <li>Ask &ldquo;which sites can you work on?&rdquo;, pick one, and start.</li>
+                    </ol>
+                    <CopyField label="Claude Code" value={`claude mcp add --transport http yelly ${tokenUrl}`} />
                     <p className="text-xs text-muted-foreground">
-                      In Cursor or Claude Desktop, add an MCP server with this URL. Anyone with the URL can
-                      edit your site: keep it private, and revoke it under Integrations → MCP.
+                      It reaches every site you can open. Anyone with the URL can too: keep it private.
                     </p>
                   </>
                 ) : (
                   <>
                     <p className="text-xs text-muted-foreground">
-                      Desktop and coding tools connect with a private URL that already contains the key.
+                      One connector for every site you work on. In the chat you pick the site, see a live
+                      preview and publish, without switching connectors.
                     </p>
                     <Button
                       size="sm" onClick={createTokenUrl}
                       disabled={creating}
                     >
                       {creating ? <Spinner /> : <Icon name="sparkles" />}
-                      Create private URL
+                      Create connector URL
                     </Button>
                     {error && <p className="text-xs text-destructive">{error}</p>}
                   </>
                 )}
+                {connectors.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] text-muted-foreground">Your connectors</span>
+                    {connectors.map((c) => (
+                      <div key={c.id} className="flex items-center gap-2 rounded-lg bg-secondary/40 px-3 py-1.5 text-xs">
+                        <span className="flex-1 truncate text-foreground">{c.name} <span className="text-muted-foreground">…{c.token_hint}</span></span>
+                        <Button
+                          type="button" size="xs"
+                          variant="ghost" onClick={() => revoke(c.id)}
+                        >
+                          Revoke
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'site' && (
+              <div className="flex flex-col gap-3">
+                <CopyField label="Connector URL" value={connectorUrl} />
+                <ol className="text-xs text-muted-foreground list-decimal pl-4 flex flex-col gap-1">
+                  <li>In Claude or ChatGPT, add a <span className="text-foreground">custom connector</span> and paste this URL.</li>
+                  <li>Sign in here when asked and approve access.</li>
+                  <li>It works on the site that is open here.</li>
+                </ol>
               </div>
             )}
 

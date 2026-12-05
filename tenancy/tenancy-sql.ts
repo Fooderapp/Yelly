@@ -24,6 +24,7 @@ export const GLOBAL_TABLES = [
   'migrations_lock',
   'tenants',
   'agencies', // groups tenants; read only by the service role
+  'yelly_account_tokens', // account-wide AI connector tokens
   'mcp_oauth_clients', // RFC 7591 client registrations are anonymous
 ];
 

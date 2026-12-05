@@ -123,7 +123,7 @@ export async function listSites(userId: string): Promise<SitesOverview> {
 }
 
 /** The role the user has on a site, or null if they can't open it. */
-async function accessTo(client: SupabaseClient, user: User, tenantId: string): Promise<UserRole | null> {
+export async function accessTo(client: SupabaseClient, user: User, tenantId: string): Promise<UserRole | null> {
   const { data: tenant } = await client.from('tenants').select('id, status, agency_id').eq('id', tenantId).maybeSingle();
   if (!tenant || tenant.status !== 'active') return null;
   const explicit = siteRoles(user.app_metadata)[tenantId];

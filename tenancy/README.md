@@ -67,6 +67,28 @@ remove them.
 The platform console creates agencies (name, owner email, site limit),
 changes limits, suspends agencies and moves sites into an agency.
 
+## AI connector across sites and in-chat views
+
+**Account connector** (`tenancy/connector/account-tokens.ts`): Build with AI →
+"All my sites" creates `https://<builder>/ycode/mcp/yelly_<secret>`, tied to a
+person, not a site (table `yelly_account_tokens`, global, hashed). It works as
+a URL-only connector in Claude, ChatGPT, Cursor and Claude Code. On every MCP
+request proxy.ts resolves it to the connector's selected site, re-checking
+access each time (no cache, so a switch applies to the very next request on
+any instance), and sets the tenant header; upstream tools run unchanged on
+that site. `validateToken` is overlaid (`tenancy/mcp-token-repository.ts`) to
+accept these tokens only for the site the proxy picked.
+
+**Tools** (`tenancy/connector/mcp-tools.ts`, via upstream's `extraTools`):
+`list_sites`, `select_site`, `show_site`; upstream's `publish` is wrapped so
+publishing from an AI also exports to Yelly hosting and reports the live URL.
+
+**MCP Apps views** (`tenancy/connector/app-views.ts`): `list_sites` shows a
+site picker, `show_site` a site card (live preview in a frame, pages,
+unpublished changes, Publish, Open in editor → `/ycode?site=<id>`, which the
+site switcher opens). Plain HTML with a small inlined JSON-RPC bridge
+(protocol 2026-01-26); hosts without MCP Apps show the tools' text.
+
 ## Comments
 
 Figma-style comments on the canvas (`ui/comments/`): press **C** (or the

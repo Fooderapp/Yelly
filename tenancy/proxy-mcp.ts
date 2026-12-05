@@ -15,6 +15,7 @@
 import { createHash } from 'crypto';
 import type { NextRequest } from 'next/server';
 
+import { ACCOUNT_TOKEN_HEADER, isAccountToken, resolveAccountToken } from './connector/account-tokens';
 import { getPlatformSupabaseAdmin } from './supabase-server';
 import { TENANT_HEADER, isTenantId } from './tenant-id';
 
@@ -87,8 +88,28 @@ export async function credentialLookup(request: NextRequest): Promise<Lookup | n
   return null;
 }
 
+/** The raw MCP token of a request: in the URL path or as a Bearer token. */
+export function mcpTokenOf(request: NextRequest): string | null {
+  const { pathname } = request.nextUrl;
+  if (pathname.startsWith('/ycode/mcp/')) {
+    return decodeURIComponent(pathname.slice('/ycode/mcp/'.length).split('/')[0] ?? '') || null;
+  }
+  if (pathname === '/ycode/mcp') return bearer(request);
+  return null;
+}
+
 /** Sets the tenant header for MCP and OAuth token requests. */
 export async function attachCredentialTenant(request: NextRequest): Promise<void> {
+  // Account-wide connector: the person's currently selected site.
+  const raw = mcpTokenOf(request);
+  if (isAccountToken(raw)) {
+    const resolved = await resolveAccountToken(raw);
+    if (resolved?.tenantId) {
+      request.headers.set(TENANT_HEADER, resolved.tenantId);
+      request.headers.set(ACCOUNT_TOKEN_HEADER, resolved.id);
+    }
+    return;
+  }
   const lookup = await credentialLookup(request);
   if (!lookup) return;
   const tenantId = await lookupTenant(lookup);
