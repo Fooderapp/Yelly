@@ -31,6 +31,7 @@ import { ACCOUNT_TOKEN_HEADER, selectSite } from './account-tokens';
 import { APP_MIME_TYPE, SITE_VIEW_HTML, SITE_VIEW_URI, SITES_VIEW_HTML, SITES_VIEW_URI } from './app-views';
 import { createPreviewToken, PREVIEW_PREFIX, previewSecret } from './preview-link';
 import { cardFrameDomains } from './card-domains';
+import { MAX_PAGE_BYTES, PAGE_RESOURCE_HOSTS, staticPage } from './page-html';
 import { getBrowserConfig, siteSnapshot } from './screenshot';
 
 export const CONNECTOR_INSTRUCTIONS = `
@@ -188,7 +189,13 @@ export function registerConnectorTools(server: McpServer): void {
           ui: {
             csp: {
               frameDomains: cardFrameDomains(baseUrl, sitesDomain),
-              ...(files ? { resourceDomains: [`https://${files.filesHost}`] } : {}),
+              // The card renders pages itself (srcdoc) where it can't frame them: their
+              // styles, images and fonts come from the sites domain, the builder and Google Fonts.
+              resourceDomains: [...new Set([
+                ...cardFrameDomains(baseUrl, sitesDomain),
+                ...(files ? [`https://${files.filesHost}`] : []),
+                ...PAGE_RESOURCE_HOSTS,
+              ])],
             },
             prefersBorder: false,
             // Claude: open beside the chat (side panel) instead of inline.
@@ -310,6 +317,49 @@ export function registerConnectorTools(server: McpServer): void {
         return {
           content: [{ type: 'text' as const, text: `${version} ${comments}` }],
           structuredContent: { version, site_id: tenantId, comments },
+        };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    'site_page',
+    {
+      title: 'Site page',
+      description: 'Used by the site card: a page of the site, ready to show inside the card.',
+      inputSchema: {
+        path: z.string().max(500).regex(/^\//).default('/'),
+        mode: z.enum(['draft', 'live']).default('draft'),
+        scroll: z.number().min(0).max(1_000_000).optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    async ({ path, mode, scroll }) => {
+      try {
+        const { tenantId, baseUrl } = await requestContext();
+        if (!tenantId) return failure(new Error('No site selected'));
+        const tenant = await tenantRow(tenantId);
+        if (!tenant) return failure(new Error('Site not found'));
+        const clean = path.split(/[?#]/)[0] || '/';
+        const preview = await previewUrl(tenantId, baseUrl);
+        const live = sitesDomain ? `https://${tenant.slug}.${sitesDomain}` : siteUrl(tenant, sitesDomain);
+        const target = mode === 'draft'
+          ? (preview ? preview + (clean === '/' ? '' : clean) : null)
+          : (live ? live + clean : null);
+        if (!target) return failure(new Error(mode === 'draft' ? 'The draft preview is not set up' : 'Not published yet'));
+        const res = await fetch(target, { headers: { accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(20000), cache: 'no-store' });
+        if (!res.ok) return failure(new Error(res.status === 404 ? 'This page does not exist' : `The page answered ${res.status}`));
+        const html = await res.text();
+        if (html.length > MAX_PAGE_BYTES) return failure(new Error('This page is too large to show here; open it instead'));
+        const origin = new URL(res.url || target).origin;
+        const origins = [baseUrl, preview, live, siteUrl(tenant, sitesDomain)]
+          .filter((u): u is string => !!u).map((u) => new URL(u).origin);
+        return {
+          content: [{ type: 'text' as const, text: `Page ${clean} ready.` }],
+          structuredContent: { html: staticPage(html, origin, { path: clean, scroll, origins }), path: clean, mode },
         };
       } catch (error) {
         return failure(error);

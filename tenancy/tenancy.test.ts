@@ -521,8 +521,8 @@ describe('account-wide AI connector', () => {
         if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
       }
     }
-    assert.deepEqual(Object.keys(tools).sort(), ['add_comment', 'list_sites', 'select_site', 'show_site', 'site_card_version', 'site_snapshot']);
-    for (const name of ['add_comment', 'site_card_version', 'site_snapshot']) {
+    assert.deepEqual(Object.keys(tools).sort(), ['add_comment', 'list_sites', 'select_site', 'show_site', 'site_card_version', 'site_page', 'site_snapshot']);
+    for (const name of ['add_comment', 'site_card_version', 'site_page', 'site_snapshot']) {
       assert.deepEqual((tools[name]._meta as { ui?: { visibility?: string[] } })?.ui?.visibility, ['app'], `${name} is for the site card only`);
     }
     assert.equal(tools.list_sites._meta?.ui?.resourceUri, 'ui://yelly/sites.html');
@@ -580,6 +580,29 @@ describe('site card', () => {
     // One refused origin closes the whole view: never localhost or http.
     assert.deepEqual(cardFrameDomains('http://localhost:3000', 'yelly.hu'), ['https://yelly.hu', 'https://*.yelly.hu']);
     assert.deepEqual(cardFrameDomains('http://localhost:3000', null), []);
+  });
+
+  it('renders a page inside the card: no scripts, absolute addresses, comment script', async () => {
+    const { staticPage } = await import('./connector/page-html');
+    const html = '<html><head><style>.a{background:url(/a/x.png)} [data-layer-id="h"] { opacity: 0; } [data-gsap-hidden=""] { display: none !important; }</style>'
+      + '<script src="/_next/main.js"></script><link rel="modulepreload" href="/_next/x.js"><link rel="stylesheet" href="/ycode/site.css"></head>'
+      + '<body><img src="/a/1.webp" srcset="/a/1.webp 1x, /a/2.webp 2x, https://cdn.x/3.webp 3x"><a href="/about">About</a><a href="//cdn.x/y">cdn</a>'
+      + '<script>document.body.innerHTML = "</p>"</script></body></html>';
+    const out = staticPage(html, 'https://yelly.hu', { path: '/', origins: ['https://berc.yelly.hu'] });
+    assert.doesNotMatch(out, /_next\/main\.js|modulepreload|innerHTML = "/, 'site scripts are gone');
+    assert.match(out, /href="https:\/\/yelly\.hu\/ycode\/site\.css"/);
+    assert.match(out, /src="https:\/\/yelly\.hu\/a\/1\.webp"/);
+    assert.match(out, /srcset="https:\/\/yelly\.hu\/a\/1\.webp 1x, https:\/\/yelly\.hu\/a\/2\.webp 2x, https:\/\/cdn\.x\/3\.webp 3x"/);
+    assert.match(out, /url\(https:\/\/yelly\.hu\/a\/x\.png\)/);
+    assert.match(out, /href="\/\/cdn\.x\/y"/, 'protocol-relative addresses stay');
+    assert.doesNotMatch(out, /\[data-layer-id="h"\]/, 'animation start states are dropped');
+    assert.match(out, /data-gsap-hidden/, 'hidden-by-design elements stay hidden');
+    assert.match(out, /__yellyOrigins=\["https:\/\/yelly\.hu","https:\/\/berc\.yelly\.hu"\]/);
+    assert.match(out, /yelly-preview/);
+    const script = out.match(/<script>(\(function\(\)[\s\S]*?)<\/script>/)![1];
+    assert.doesNotThrow(() => new Function(script));
+    assert.ok(out.indexOf('__yellyPath') > out.indexOf('<body>'), 'the script runs in the body');
+    assert.doesNotMatch(staticPage('<p>x</p>', 'https://yelly.hu', { path: '/</script><b>' }), /<\/script><b>/, 'the path cannot close the script');
   });
 
   it('keeps connector URLs lower case', async () => {
