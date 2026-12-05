@@ -17,6 +17,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { getSupabaseConfig } from '@/lib/supabase-server';
 
+import { attachAssetTenant } from './proxy-assets';
 import { attachCredentialTenant } from './proxy-mcp';
 
 import { TENANT_HEADER, tenantIdOfUser } from './tenant-id';
@@ -165,6 +166,8 @@ export async function applySessionTenancy(
 ): Promise<NextResponse | null> {
   // MCP and OAuth token requests carry a credential, not a session.
   await attachCredentialTenant(request);
+  // Asset proxy URLs carry the asset id, which says whose file it is.
+  await attachAssetTenant(request);
 
   const isAuthRoute = request.nextUrl.pathname.startsWith('/ycode/api/auth/')
     || isOAuthConsentPage(request.nextUrl.pathname);

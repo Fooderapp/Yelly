@@ -535,6 +535,13 @@ describe('uploaded files in R2', () => {
     assert.ok(s3.sent.some((c) => c.name === 'DeleteObjectsCommand'));
   });
 
+  it('finds the asset behind an /a/ proxy URL, so the route can run for its site', async () => {
+    const { assetIdFromPath } = await import('./proxy-assets');
+    assert.equal(assetIdFromPath('/a/7NCsV8moFAYchoqa6ceQcg/4.webp'), 'f24c0226-db45-4fdb-9d95-a174f598a326');
+    assert.equal(assetIdFromPath('/a/short/x.png'), null);
+    assert.equal(assetIdFromPath('/ycode/a/7NCsV8moFAYchoqa6ceQcg/4.webp'), null);
+  });
+
   it('reads the storage path from an old Supabase URL', async () => {
     const { pathFromSupabaseUrl } = await import('./storage/migrate');
     assert.equal(pathFromSupabaseUrl(`https://x.supabase.co/storage/v1/object/public/assets/${A}/components/c1.webp?v=2`, A), 'components/c1.webp');
