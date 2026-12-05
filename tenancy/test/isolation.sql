@@ -208,4 +208,29 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 
+\echo 15. settings upserts work per tenant (what Ycode does for draft_css / published_css)
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO settings (key, value) VALUES ('published_css', '"a1"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+    RAISE EXCEPTION 'ON CONFLICT (key) unexpectedly works';
+  EXCEPTION WHEN invalid_column_reference THEN NULL; END;
+  INSERT INTO settings (key, value) VALUES ('published_css', '"a1"') ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value;
+  INSERT INTO settings (key, value) VALUES ('published_css', '"a2"') ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value;
+END $$;
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.b'));
+INSERT INTO settings (key, value) VALUES ('published_css', '"b1"') ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value;
+COMMIT;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.a'));
+DO $$ BEGIN
+  ASSERT (SELECT value #>> '{}' FROM settings WHERE key = 'published_css') = 'a2', 'alpha css wrong';
+END $$;
+ROLLBACK;
+BEGIN; SELECT pg_temp.req('service_role', current_setting('yelly.b'));
+DO $$ BEGIN
+  ASSERT (SELECT value #>> '{}' FROM settings WHERE key = 'published_css') = 'b1', 'beta css wrong';
+END $$;
+ROLLBACK;
+
 \echo ALL TENANT ISOLATION CHECKS PASSED

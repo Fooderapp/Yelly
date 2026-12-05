@@ -246,6 +246,45 @@ export function scopeAuthAdmin(client: SupabaseClient, tenantId: string): void {
   Object.defineProperty(client.auth, 'admin', { value: scoped, configurable: true });
 }
 
+// -------------------------------------------------------------- upserts
+
+/**
+ * Upsert targets upstream uses that tenancy made unique per tenant (see
+ * PER_TENANT_UNIQUE_INDEXES): `ON CONFLICT (key)` no longer matches any
+ * constraint, so Postgres rejects the write ("no unique or exclusion
+ * constraint matching the ON CONFLICT specification"). For these, the
+ * conflict target gets tenant_id in front; the row's tenant_id comes from
+ * the column default, as for every insert.
+ */
+export const PER_TENANT_UPSERT_TARGETS: Record<string, string[]> = {
+  settings: ['key'],
+  app_settings: ['app_id,key'],
+  locales: ['code,is_published'],
+  translations: ['locale_id,source_type,source_id,content_key,is_published'],
+};
+
+const normalizeTarget = (target: string) => target.split(',').map((c) => c.trim()).filter(Boolean).join(',');
+
+/** The conflict target to send for a table, given the one upstream asked for. */
+export function tenantConflictTarget(table: string, onConflict: string | undefined): string | undefined {
+  if (!onConflict) return onConflict;
+  const target = normalizeTarget(onConflict);
+  return PER_TENANT_UPSERT_TARGETS[table]?.includes(target) ? `tenant_id,${target}` : onConflict;
+}
+
+export function scopeUpserts(client: SupabaseClient): void {
+  const from = client.from.bind(client);
+  const scopedFrom = (table: string) => {
+    const builder = from(table);
+    if (!PER_TENANT_UPSERT_TARGETS[table]) return builder;
+    const upsert = builder.upsert.bind(builder);
+    (builder as { upsert: unknown }).upsert = (values: unknown, options?: { onConflict?: string } & Record<string, unknown>) =>
+      upsert(values as never, options ? { ...options, onConflict: tenantConflictTarget(table, options.onConflict) } : options);
+    return builder;
+  };
+  Object.defineProperty(client, 'from', { value: scopedFrom, configurable: true });
+}
+
 // ----------------------------------------------------------- build time
 
 /**

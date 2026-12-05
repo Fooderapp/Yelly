@@ -29,6 +29,12 @@ if (process.env.SUPABASE_URL) {
 
 const nextConfig: NextConfig = {
   trailingSlash: false,
+  // Yelly: publishing to R2 bundles Ycode's template images and Swiper CSS
+  // from /public; Vercel only ships them with a function when listed here.
+  outputFileTracingIncludes: {
+    '/ycode/api/publish': ['./public/ycode/layouts/assets/**', './public/swiper-minimal.css'],
+    '/ycode/api/hosting': ['./public/ycode/layouts/assets/**', './public/swiper-minimal.css'],
+  },
   staticPageGenerationTimeout: 120,
   experimental: {
     proxyClientMaxBodySize: '500mb',

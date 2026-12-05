@@ -474,6 +474,25 @@ describe('MCP broadcast cache', () => {
   });
 });
 
+describe('per-tenant upserts', () => {
+  it('puts tenant_id in front of conflict targets tenancy made per tenant', async () => {
+    const { scopeUpserts, tenantConflictTarget } = await import('./scope-client');
+    assert.equal(tenantConflictTarget('settings', 'key'), 'tenant_id,key');
+    assert.equal(tenantConflictTarget('app_settings', 'app_id, key'), 'tenant_id,app_id,key');
+    assert.equal(tenantConflictTarget('pages', 'id,is_published'), 'id,is_published');
+    assert.equal(tenantConflictTarget('settings', undefined), undefined);
+
+    const seen: Array<[string, unknown]> = [];
+    const client = {
+      from: (table: string) => ({ upsert: (_values: unknown, options?: { onConflict?: string }) => { seen.push([table, options?.onConflict]); return 'ok'; } }),
+    };
+    scopeUpserts(client as never);
+    (client as never as { from: (t: string) => { upsert: (v: unknown, o?: unknown) => unknown } }).from('settings').upsert({ key: 'draft_css' }, { onConflict: 'key' });
+    (client as never as { from: (t: string) => { upsert: (v: unknown, o?: unknown) => unknown } }).from('pages').upsert({}, { onConflict: 'id,is_published' });
+    assert.deepEqual(seen, [['settings', 'tenant_id,key'], ['pages', 'id,is_published']]);
+  });
+});
+
 describe('builder session cookie', () => {
   it('keeps every Supabase client on one cookie name that sites cannot set', async () => {
     const { createServerClient, AUTH_COOKIE_NAME, authCookieOptions } = await import('./supabase-ssr');

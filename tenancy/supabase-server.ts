@@ -22,7 +22,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import * as base from '../lib/supabase-server';
 import { withLimit } from '../lib/supabase-limiter';
-import { emptyBuildClient, scopeAuthAdmin, scopeRealtime, scopeStorage } from './scope-client';
+import { emptyBuildClient, scopeAuthAdmin, scopeRealtime, scopeStorage, scopeUpserts } from './scope-client';
 import { isTenantId, TENANT_HEADER } from './tenant-id';
 
 export {
@@ -100,6 +100,7 @@ export async function getTenantSupabaseAdmin(tenantId: string): Promise<Supabase
   scopeStorage(client, tenantId);
   scopeAuthAdmin(client, tenantId);
   scopeRealtime(client, tenantId);
+  scopeUpserts(client);
 
   // Bounded: one entry per active tenant per credential set.
   if (clientCache().size > 500) clientCache().clear();
