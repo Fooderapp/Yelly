@@ -23,22 +23,32 @@ import { getSettingByKey } from '@/lib/repositories/settingsRepository';
 import { getSupabaseConfig } from '@/lib/supabase-server';
 
 import { createComment, listThreads } from '../comments/repository';
+import { getFilesConfig } from '../storage/r2-files';
 import { getHostingConfig } from '../hosting/r2';
 import { listSites } from '../sites';
-import { getPlatformSupabaseAdmin, getTenantIdFromHeaders, getTenantSupabaseAdmin } from '../supabase-server';
+import { getPlatformSupabaseAdmin, getTenantIdFromHeaders, getTenantSupabaseAdmin, runWithTenantId } from '../supabase-server';
 import { ACCOUNT_TOKEN_HEADER, selectSite } from './account-tokens';
 import { APP_MIME_TYPE, SITE_VIEW_HTML, SITE_VIEW_URI, SITES_VIEW_HTML, SITES_VIEW_URI } from './app-views';
 import { createPreviewToken, PREVIEW_PREFIX, previewSecret } from './preview-link';
+import { cardFrameDomains } from './card-domains';
+import { getBrowserConfig, siteSnapshot } from './screenshot';
 
 export const CONNECTOR_INSTRUCTIONS = `
-## Sites (Yelly)
+## Sites (Yelly): the site card is the interface
 
-This connection works on one site at a time. Call list_sites to see which
-sites you can work on and which is selected; with an account connector,
-select_site switches (always confirm the site with the user before editing
-if they named a client). After visible changes, call show_site so the user
-sees the site with its unpublished changes and can publish or open the
-editor. publish puts the site live on its address.`;
+The person works with their website through the Yelly site card: a live
+preview with comments, the pages, unpublished changes, Publish and Open in
+editor. Show it; don't describe the site in text instead.
+
+- Start of a conversation about a site: call show_site first. If the person
+  names another site (or a message gives a site_id), call select_site with
+  that id; it switches and shows the card in one step. list_sites shows a
+  picker when it is unclear which site they mean.
+- After each batch of visible edits, call show_site again so the card shows
+  the result. The card also refreshes itself while it is open.
+- Comments left on the card arrive as messages naming the comment id: make
+  the change, reply_to_comment, resolve_comment, then show_site.
+- publish puts the site live on its address and shows the card.`;
 
 const failure = (error: unknown) => ({
   content: [{ type: 'text' as const, text: `Error: ${error instanceof Error ? error.message : String(error)}` }],
@@ -98,6 +108,67 @@ async function sitePages(tenantId: string): Promise<Array<{ id: string; name: st
     .slice(0, 12);
 }
 
+/** Changes whenever the draft changes: the newest edit across the site's design tables. */
+async function siteVersion(tenantId: string): Promise<string> {
+  const client = await getTenantSupabaseAdmin(tenantId);
+  if (!client) return '0';
+  const newest = async (table: string) => {
+    const { data } = await client.from(table).select('updated_at').order('updated_at', { ascending: false }).limit(1);
+    return (data?.[0]?.updated_at as string | undefined) ?? '';
+  };
+  const stamps = await Promise.all(['page_layers', 'pages', 'components', 'settings'].map((t) => newest(t).catch(() => '')));
+  return stamps.sort().at(-1) || '0';
+}
+
+const failureCard = (error: unknown) => ({
+  ...failure(error),
+  structuredContent: { error: error instanceof Error ? error.message : String(error) },
+});
+
+/** Everything the site card shows, plus its text for hosts without MCP Apps. */
+async function siteCard(sitesDomain: string | null, note?: string) {
+  const { tenantId, baseUrl } = await requestContext();
+  if (!tenantId) return failureCard(new Error('No site selected. Call list_sites, then select_site.'));
+  const tenant = await tenantRow(tenantId);
+  if (!tenant) return failureCard(new Error('Site not found'));
+  const [publishedAt, pageChanges, components, styles, pages, threads, preview, version] = await Promise.all([
+    getSettingByKey('published_at').catch(() => null),
+    getUnpublishedPageChanges().catch(() => []),
+    getUnpublishedComponentsCount().catch(() => 0),
+    getUnpublishedLayerStylesCount().catch(() => 0),
+    sitePages(tenantId),
+    listThreads({ status: 'open' }).catch(() => []),
+    previewUrl(tenantId, baseUrl),
+    siteVersion(tenantId),
+  ]);
+  const comments = threads.filter((t) => t.page_id).map((t, i) => ({
+    id: t.id, n: i + 1, page_id: t.page_id, layer_id: t.layer_id, anchor: t.anchor ?? {},
+    body: t.body, author: t.author_name,
+    replies: t.replies.map((r) => ({ author: r.author_name, from_ai: r.author_kind === 'ai', body: r.body })),
+  }));
+  const unpublished = pageChanges.length + components + styles;
+  const url = siteUrl(tenant, sitesDomain);
+  // The card frames the free address: it is on the domain the card may frame.
+  const liveFrameUrl = sitesDomain ? `https://${tenant.slug}.${sitesDomain}` : url;
+  const editorUrl = `${baseUrl}/ycode?site=${tenant.id}`;
+  const published = !!publishedAt;
+  return {
+    content: [{
+      type: 'text' as const,
+      text: (note ? `${note}\n` : '')
+        + `${tenant.name}: ${url ?? 'no address yet'}. `
+        + (published ? `${unpublished} unpublished change(s).` : 'Not published yet.')
+        + ` ${comments.length} open comment(s).`
+        + ` Editor: ${editorUrl}`
+        + (comments.length ? `\nOpen comments:\n${comments.map((c) => `#${c.n} (id ${c.id}): ${c.body}`).join('\n')}` : ''),
+    }],
+    structuredContent: {
+      id: tenant.id, name: tenant.name, url, live_frame_url: liveFrameUrl, editor_url: editorUrl, preview_url: preview,
+      published, unpublished, pages, comments, version, can_snapshot: !!getBrowserConfig(), note: note ?? null,
+    },
+  };
+}
+
 export function registerConnectorTools(server: McpServer): void {
   const sitesDomain = getHostingConfig()?.sitesDomain ?? null;
 
@@ -108,16 +179,22 @@ export function registerConnectorTools(server: McpServer): void {
   }));
 
   server.registerResource('Yelly site card', SITE_VIEW_URI, { mimeType: APP_MIME_TYPE }, async () => {
-    // The card frames the draft preview (builder) or the live site (sites domain, own domain).
-    const { tenantId, baseUrl } = await requestContext();
-    const tenant = tenantId ? await tenantRow(tenantId) : null;
-    const frameDomains = [baseUrl, sitesDomain ? `https://*.${sitesDomain}` : null, tenant?.settings?.site_url ?? null]
-      .filter((d): d is string => !!d)
-      .map((d) => d.replace(/\/+$/, ''));
+    const { baseUrl } = await requestContext();
+    const files = getFilesConfig();
     return {
       contents: [{
         uri: SITE_VIEW_URI, mimeType: APP_MIME_TYPE, text: SITE_VIEW_HTML,
-        _meta: { ui: { csp: { frameDomains }, prefersBorder: false } },
+        _meta: {
+          ui: {
+            csp: {
+              frameDomains: cardFrameDomains(baseUrl, sitesDomain),
+              ...(files ? { resourceDomains: [`https://${files.filesHost}`] } : {}),
+            },
+            prefersBorder: false,
+            // Claude: open beside the chat (side panel) instead of inline.
+            preferredDisplayMode: 'fullscreen',
+          },
+        },
       }],
     };
   });
@@ -172,21 +249,25 @@ export function registerConnectorTools(server: McpServer): void {
     'select_site',
     {
       title: 'Select site',
-      description: 'Switch this connection to another site (account connector only). '
+      description: 'Switch to a site and show its card (live preview, comments, publish). '
         + 'All following tool calls work on that site. Get ids from list_sites.',
       inputSchema: { site_id: z.string().describe('Site id from list_sites') },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: SITE_VIEW_URI } },
     },
     async ({ site_id }) => {
       try {
-        const { accountTokenId } = await requestContext();
+        const { accountTokenId, tenantId } = await requestContext();
         if (!accountTokenId) {
-          return failure(new Error('This connection is for one site. Add the account connector from "Build with AI" in the editor to switch sites.'));
+          // A one-site connection: fine when it is this site.
+          if (site_id === tenantId) return await siteCard(sitesDomain);
+          return failureCard(new Error('This connection is for one site. Add the account connector from "Chat in Claude" in the editor to switch sites.'));
         }
         const site = await selectSite(accountTokenId, site_id);
-        return { content: [{ type: 'text' as const, text: `Now working on "${site.name}" (${site.id}).` }] };
+        // The proxy resolved this request to the previous site: build the card for the new one.
+        return await runWithTenantId(site.id, () => siteCard(sitesDomain, `Now working on "${site.name}" (${site.id}).`));
       } catch (error) {
-        return failure(error);
+        return failureCard(error);
       }
     },
   );
@@ -194,49 +275,83 @@ export function registerConnectorTools(server: McpServer): void {
   server.registerTool(
     'show_site',
     {
-      title: 'Show site',
-      description: 'Show the current site: live preview, its pages, unpublished changes, and buttons to publish or '
-        + 'open the editor. Use after making visible changes.',
+      title: 'Open site',
+      description: 'Open the Yelly site card for the current site: live preview with comments, pages, unpublished '
+        + 'changes, Publish and Open in editor. Call it first, and again after visible changes.',
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      _meta: { ui: { resourceUri: SITE_VIEW_URI } },
+      // The card can also be opened from Claude's apps list, without asking.
+      _meta: { ui: { resourceUri: SITE_VIEW_URI }, 'openai/ui': { entrypoints: [{ type: 'global' }] } },
     },
     async () => {
+      try {
+        return await siteCard(sitesDomain);
+      } catch (error) {
+        return failureCard(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    'site_card_version',
+    {
+      title: 'Site card version',
+      description: 'Used by the site card to notice changes and refresh itself.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    async () => {
+      try {
+        const { tenantId } = await requestContext();
+        if (!tenantId) return failure(new Error('No site selected'));
+        const [version, threads] = await Promise.all([siteVersion(tenantId), listThreads({ status: 'open' }).catch(() => [])]);
+        const comments = threads.reduce((n, t) => n + 1 + t.replies.length, 0);
+        return {
+          content: [{ type: 'text' as const, text: `${version} ${comments}` }],
+          structuredContent: { version, site_id: tenantId, comments },
+        };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    'site_snapshot',
+    {
+      title: 'Site snapshot',
+      description: 'Used by the site card: a picture of a page, where the chat cannot show the site itself.',
+      inputSchema: {
+        path: z.string().max(500).regex(/^\//).default('/'),
+        mode: z.enum(['draft', 'live']).default('draft'),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    async ({ path, mode }) => {
       try {
         const { tenantId, baseUrl } = await requestContext();
         if (!tenantId) return failure(new Error('No site selected'));
         const tenant = await tenantRow(tenantId);
         if (!tenant) return failure(new Error('Site not found'));
-        const [publishedAt, pageChanges, components, styles, pages, threads, preview] = await Promise.all([
-          getSettingByKey('published_at').catch(() => null),
-          getUnpublishedPageChanges().catch(() => []),
-          getUnpublishedComponentsCount().catch(() => 0),
-          getUnpublishedLayerStylesCount().catch(() => 0),
-          sitePages(tenantId),
-          listThreads({ status: 'open' }).catch(() => []),
-          previewUrl(tenantId, baseUrl),
-        ]);
-        const comments = threads.filter((t) => t.page_id).map((t, i) => ({
-          id: t.id, n: i + 1, page_id: t.page_id, layer_id: t.layer_id, anchor: t.anchor ?? {},
-          body: t.body, author: t.author_name,
-          replies: t.replies.map((r) => ({ author: r.author_name, from_ai: r.author_kind === 'ai', body: r.body })),
-        }));
-        const unpublished = pageChanges.length + components + styles;
-        const url = siteUrl(tenant, sitesDomain);
-        const editorUrl = `${baseUrl}/ycode?site=${tenant.id}`;
-        const published = !!publishedAt;
+        const clean = path.split(/[?#]/)[0] || '/';
+        let target: string | null;
+        let version: string;
+        if (mode === 'draft') {
+          target = await previewUrl(tenantId, baseUrl);
+          version = await siteVersion(tenantId);
+          if (target) target += clean === '/' ? '' : clean;
+        } else {
+          const live = sitesDomain ? `https://${tenant.slug}.${sitesDomain}` : siteUrl(tenant, sitesDomain);
+          target = live ? live + clean : null;
+          version = `live:${(await getSettingByKey('published_at').catch(() => null)) ?? ''}`;
+        }
+        if (!target) return failure(new Error('Nothing to show yet'));
+        const image = await siteSnapshot({ tenantId, mode, path: clean, version, url: target });
         return {
-          content: [{
-            type: 'text' as const,
-            text: `${tenant.name}: ${url ?? 'no address yet'}. `
-              + (published ? `${unpublished} unpublished change(s).` : 'Not published yet.')
-              + ` ${comments.length} open comment(s).`
-              + ` Editor: ${editorUrl}`,
-          }],
-          structuredContent: {
-            id: tenant.id, name: tenant.name, url, editor_url: editorUrl, preview_url: preview,
-            published, unpublished, pages, comments,
-          },
+          content: [{ type: 'text' as const, text: 'Snapshot ready.' }],
+          structuredContent: { image, path: clean, mode, version },
         };
       } catch (error) {
         return failure(error);
@@ -302,6 +417,9 @@ function wrapPublish(server: McpServer): void {
   const publish = tools?.publish;
   if (!publish || !getHostingConfig()) return;
   const original = publish.handler;
+  // Publishing shows the card, with the live site.
+  const registered = publish as unknown as { _meta?: Record<string, unknown> };
+  registered._meta = { ...(registered._meta ?? {}), ui: { resourceUri: SITE_VIEW_URI } };
   publish.handler = async (...args: unknown[]) => {
     const result = await original(...args);
     if (result?.isError) return result;
@@ -315,7 +433,12 @@ function wrapPublish(server: McpServer): void {
       const note = job.status === 'completed'
         ? `The site is live${url ? ` at ${url}` : ''}.`
         : `Publishing to hosting failed: ${job.error ?? 'unknown error'}`;
-      return { ...result, content: [...(result.content ?? []), { type: 'text', text: note }] };
+      const card = await siteCard(getHostingConfig()?.sitesDomain ?? null, note).catch(() => null);
+      return {
+        ...result,
+        content: [...(result.content ?? []), { type: 'text', text: note }],
+        ...(card && 'structuredContent' in card ? { structuredContent: { ...card.structuredContent, just_published: job.status === 'completed' } } : {}),
+      };
     } catch (error) {
       return { ...result, content: [...(result.content ?? []), { type: 'text', text: `Publishing to hosting failed: ${error instanceof Error ? error.message : error}` }] };
     }

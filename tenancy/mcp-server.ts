@@ -11,13 +11,18 @@ import { CONNECTOR_INSTRUCTIONS, registerConnectorTools } from './connector/mcp-
 export * from '../lib/mcp/server';
 
 export function createMcpServer(options: base.CreateMcpServerOptions = {}) {
-  return base.createMcpServer({
+  const server = base.createMcpServer({
     ...options,
     extraTools: (server) => {
       registerCommentTools(server);
       registerConnectorTools(server);
       options.extraTools?.(server);
     },
-    extraInstructions: [CONNECTOR_INSTRUCTIONS, COMMENTS_INSTRUCTIONS, options.extraInstructions].filter(Boolean).join('\n\n'),
+    extraInstructions: [COMMENTS_INSTRUCTIONS, options.extraInstructions].filter(Boolean).join('\n\n'),
   });
+  // Clients cut long instructions short, and upstream's design guide is long:
+  // the site card rules go first so they are always read.
+  const inner = (server as unknown as { server?: { _instructions?: string } }).server;
+  if (inner) inner._instructions = `${CONNECTOR_INSTRUCTIONS.trim()}\n\n${inner._instructions ?? ''}`;
+  return server;
 }

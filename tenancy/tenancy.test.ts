@@ -521,10 +521,15 @@ describe('account-wide AI connector', () => {
         if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
       }
     }
-    assert.deepEqual(Object.keys(tools).sort(), ['add_comment', 'list_sites', 'select_site', 'show_site']);
-    assert.deepEqual((tools.add_comment._meta as { ui?: { visibility?: string[] } })?.ui?.visibility, ['app'], 'only the site card adds comments');
+    assert.deepEqual(Object.keys(tools).sort(), ['add_comment', 'list_sites', 'select_site', 'show_site', 'site_card_version', 'site_snapshot']);
+    for (const name of ['add_comment', 'site_card_version', 'site_snapshot']) {
+      assert.deepEqual((tools[name]._meta as { ui?: { visibility?: string[] } })?.ui?.visibility, ['app'], `${name} is for the site card only`);
+    }
     assert.equal(tools.list_sites._meta?.ui?.resourceUri, 'ui://yelly/sites.html');
     assert.equal(tools.show_site._meta?.ui?.resourceUri, 'ui://yelly/site.html');
+    assert.equal(tools.select_site._meta?.ui?.resourceUri, 'ui://yelly/site.html', 'switching shows the card');
+    assert.deepEqual((tools.show_site._meta as Record<string, unknown>)['openai/ui'], { entrypoints: [{ type: 'global' }] }, 'listed in Claude\'s apps');
+    assert.equal((server._registeredTools.publish as { _meta?: { ui?: { resourceUri?: string } } })._meta?.ui?.resourceUri, 'ui://yelly/site.html', 'publishing shows the card');
     assert.deepEqual(resources, { 'ui://yelly/sites.html': 'text/html;profile=mcp-app', 'ui://yelly/site.html': 'text/html;profile=mcp-app' });
     assert.notEqual(server._registeredTools.publish.handler, original, 'publish also puts the site live on hosting');
   });
@@ -566,12 +571,50 @@ describe('account-wide AI connector', () => {
   });
 });
 
+describe('site card', () => {
+  it('frames a short, stable list of origins Claude accepts', async () => {
+    const { cardFrameDomains } = await import('./connector/card-domains');
+    assert.deepEqual(cardFrameDomains('https://yelly.hu', 'yelly.hu'), ['https://yelly.hu', 'https://*.yelly.hu']);
+    assert.deepEqual(cardFrameDomains('https://www.yelly.hu', 'yelly.hu'), ['https://yelly.hu', 'https://*.yelly.hu']);
+    assert.deepEqual(cardFrameDomains('https://app.example.com', 'sites.hu'), ['https://sites.hu', 'https://*.sites.hu', 'https://app.example.com']);
+    // One refused origin closes the whole view: never localhost or http.
+    assert.deepEqual(cardFrameDomains('http://localhost:3000', 'yelly.hu'), ['https://yelly.hu', 'https://*.yelly.hu']);
+    assert.deepEqual(cardFrameDomains('http://localhost:3000', null), []);
+  });
+
+  it('keeps connector URLs lower case', async () => {
+    const { generateToken } = await import('./connector/account-tokens');
+    for (let i = 0; i < 20; i++) assert.match(generateToken(), /^yelly_[a-z0-9]{32,}$/);
+  });
+
+  it('takes a snapshot, falling back to the renamed API', async () => {
+    const { takeScreenshot, snapshotPath, getBrowserConfig } = await import('./connector/screenshot');
+    assert.equal(getBrowserConfig({}), null);
+    assert.deepEqual(getBrowserConfig({ YELLY_R2_ACCOUNT_ID: 'acc', YELLY_CF_API_TOKEN: 't' }), { accountId: 'acc', token: 't' });
+    assert.equal(getBrowserConfig({ YELLY_R2_ACCOUNT_ID: 'acc', YELLY_CF_API_TOKEN: 't', YELLY_CF_BROWSER_TOKEN: 'b' })?.token, 'b');
+    assert.notEqual(snapshotPath('draft', '/', 'v1'), snapshotPath('draft', '/', 'v2'));
+    assert.match(snapshotPath('live', '/about', 'v1'), /^_yelly\/snapshots\/[0-9a-f]{24}\.jpg$/);
+    const calls: string[] = [];
+    const fake = (async (url: string, init: RequestInit) => {
+      calls.push(url);
+      assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer t');
+      assert.equal(JSON.parse(String(init.body)).screenshotOptions.fullPage, true);
+      if (url.includes('/browser-rendering/')) return new Response('nope', { status: 404 });
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpeg' } });
+    }) as unknown as typeof fetch;
+    const image = await takeScreenshot({ accountId: 'acc', token: 't' }, 'https://x.yelly.hu/', fake);
+    assert.deepEqual([...image], [1, 2, 3]);
+    assert.equal(calls.length, 2);
+    await assert.rejects(takeScreenshot({ accountId: 'acc', token: 't' }, 'https://x/', (async () => new Response('denied', { status: 403 })) as unknown as typeof fetch), /403/);
+  });
+});
+
 describe('AI toolbar', () => {
   it('opens a chat that selects this site and shows its card', async () => {
     const { siteChatPrompt } = await import('./ui/comments/agent-links');
     const prompt = siteChatPrompt({ id: A, name: 'Kovács Pékség' }, 2);
     assert.match(prompt, /select_site with site_id "[0-9a-f-]{36}"/);
-    assert.match(prompt, /show_site/);
+    assert.match(prompt, /site card/);
     assert.match(prompt, /2 open comments/);
     assert.doesNotMatch(siteChatPrompt(null), /select_site/);
     const { agentLink } = await import('./ui/comments/agent-links');
@@ -930,6 +973,7 @@ describe('comments', () => {
       assert.ok(server._registeredTools[name], `${name} missing`);
     }
     assert.match(server.server._instructions ?? '', /list_comments/);
+    assert.ok((server.server._instructions ?? '').startsWith('## Sites (Yelly): the site card is the interface'), 'site card rules come first');
   });
 });
 

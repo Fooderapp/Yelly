@@ -25,7 +25,8 @@ export const ACCOUNT_TOKEN_PREFIX = 'yelly_';
 export const ACCOUNT_TOKEN_HEADER = 'x-yelly-account-token';
 
 const TABLE = 'yelly_account_tokens';
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+// Lower case only: Claude blocks embedded previews for connector URLs with capitals in the path.
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
 export const isAccountToken = (token: string | null | undefined): token is string =>
   !!token && token.startsWith(ACCOUNT_TOKEN_PREFIX) && token.length > ACCOUNT_TOKEN_PREFIX.length + 20;

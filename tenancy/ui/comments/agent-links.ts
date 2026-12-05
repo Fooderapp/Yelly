@@ -49,12 +49,11 @@ export function rememberAgentTarget(target: AgentTarget): void {
 
 /** The message that opens a chat on this site and shows its card. */
 export function siteChatPrompt(site: { id: string; name: string } | null, openComments = 0): string {
-  const which = site ? `my website "${site.name}"` : 'my website';
-  const select = site
-    ? ` Call select_site with site_id "${site.id}" first (skip it if the tool isn't there), then`
-    : ' Call';
+  const open = site
+    ? `Open my website "${site.name}" in Yelly: call select_site with site_id "${site.id}" (it shows the site card). If select_site isn't available, call show_site.`
+    : 'Open my website in Yelly: call show_site to show the site card.';
   const comments = openComments
     ? ` It has ${openComments} open comment${openComments === 1 ? '' : 's'}: list them and ask me whether to work through them.`
     : '';
-  return `Let's work on ${which} with the Yelly connector.${select} show_site to show me the site.${comments}`;
+  return `${open}${comments}`;
 }
