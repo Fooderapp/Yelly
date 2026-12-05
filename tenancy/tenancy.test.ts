@@ -566,6 +566,19 @@ describe('account-wide AI connector', () => {
   });
 });
 
+describe('AI toolbar', () => {
+  it('opens a chat that selects this site and shows its card', async () => {
+    const { siteChatPrompt } = await import('./ui/comments/agent-links');
+    const prompt = siteChatPrompt({ id: A, name: 'Kovács Pékség' }, 2);
+    assert.match(prompt, /select_site with site_id "[0-9a-f-]{36}"/);
+    assert.match(prompt, /show_site/);
+    assert.match(prompt, /2 open comments/);
+    assert.doesNotMatch(siteChatPrompt(null), /select_site/);
+    const { agentLink } = await import('./ui/comments/agent-links');
+    assert.ok(agentLink('claude', prompt).length < 2000, 'fits a link');
+  });
+});
+
 describe('signed draft previews for the chat card', () => {
   const secret = 'test-secret';
 

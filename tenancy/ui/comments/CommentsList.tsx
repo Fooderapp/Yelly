@@ -79,7 +79,7 @@ export default function CommentsList() {
   return (
     <div
       role="dialog" aria-label="Comments"
-      className={`absolute bottom-[calc(100%+8px)] right-0 w-[380px] max-h-[75vh] flex flex-col rounded-xl ${SURFACE}`}
+      className={`absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 w-[380px] max-h-[70vh] flex flex-col rounded-xl ${SURFACE}`}
     >
       <div className="flex items-center justify-between gap-2 pl-4 pr-2 py-2 border-b border-border">
         <h2 className="text-xs font-medium text-foreground">Comments</h2>

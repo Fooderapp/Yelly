@@ -57,10 +57,12 @@ function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
-export default function AgentLauncher({ open: openProp, onOpenChange }: {
-  /** Controlled by EditorOverlays, so only one panel is open at a time. */
+export default function AgentLauncher({ open: openProp, onOpenChange, trigger = true }: {
+  /** Controlled by the AI toolbar, so only one panel is open at a time. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Render its own "Build with AI" button (the toolbar has its own). */
+  trigger?: boolean;
 } = {}) {
   const pathname = usePathname() ?? '';
   const [openState, setOpenState] = useState(false);
@@ -151,15 +153,15 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
       {open && (
         <div
           role="dialog" aria-label="Build with AI"
-          className={`absolute bottom-[calc(100%+8px)] right-0 w-[380px] max-h-[80vh] overflow-y-auto rounded-xl ${SURFACE}`}
+          className={`absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 w-[380px] max-h-[75vh] overflow-y-auto rounded-xl ${SURFACE}`}
         >
           <div className="p-4 flex flex-col gap-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex flex-col gap-1">
                 <h2 className="text-xs font-medium text-foreground">Build your site with AI</h2>
                 <p className="text-xs text-muted-foreground">
-                  Connect Claude, ChatGPT or Cursor. They can create pages, write content and edit your
-                  design directly, and you see every change live here.
+                  Connect Claude, ChatGPT or Cursor once. Then &ldquo;Chat in Claude&rdquo; opens a chat on
+                  this site with its live preview, comments and publishing, and you see every change here.
                 </p>
               </div>
               <Button
@@ -268,14 +270,16 @@ export default function AgentLauncher({ open: openProp, onOpenChange }: {
         </div>
       )}
 
-      <Button
-        type="button" size="default"
-        onClick={() => (open ? close() : setOpen(true))}
-        className="shadow-lg"
-      >
-        <Icon name="sparkles" />
-        Build with AI
-      </Button>
+      {trigger && (
+        <Button
+          type="button" size="default"
+          onClick={() => (open ? close() : setOpen(true))}
+          className="shadow-lg"
+        >
+          <Icon name="sparkles" />
+          Build with AI
+        </Button>
+      )}
     </>
   );
 }
