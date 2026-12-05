@@ -70,3 +70,24 @@ at the site. 100 domains are included free; more cost $0.10 a month each.
 ```bash
 node --test cloudflare/sites-worker/worker.test.mjs
 ```
+
+## Uploaded files in R2
+
+With `YELLY_ASSETS_STORAGE=r2`, files uploaded in the builder go to the same
+bucket (`assets/<tenantId>/<path>`) and the Worker serves them at
+`https://files.yellysites.hu/<tenantId>/<path>` (the `*` record already covers
+`files.`). Egress from R2 is free.
+
+1. **CORS** (large uploads go from the browser straight to R2): R2 → the
+   bucket → Settings → CORS Policy → Add, paste:
+
+   ```json
+   [{ "AllowedOrigins": ["https://yelly.hu"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["content-type"], "MaxAgeSeconds": 3600 }]
+   ```
+
+2. **Worker:** paste the current `dashboard-worker.js` again (it serves the
+   files host) and Deploy.
+3. **Vercel:** add `YELLY_ASSETS_STORAGE` = `r2`, Redeploy.
+4. **Right away:** platform console → Files → move earlier files to R2.
+   Until that has run, files uploaded before the switch don't show in the
+   builder's image proxy.

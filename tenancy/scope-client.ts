@@ -12,9 +12,11 @@
 
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
+import { STORAGE_BUCKET } from '@/lib/asset-constants';
 import { ALL_ROLES, type UserRole } from '@/lib/roles';
 
 import { hasOtherAccess, isMember, siteRoles, viewFor, withMembership, withoutMembership } from './memberships';
+import { createR2FileApi, getFilesConfig } from './storage/r2-files';
 import { channelPrefix } from './tenant-id';
 
 // ---------------------------------------------------------------- storage
@@ -99,7 +101,13 @@ export function scopeStorage(client: SupabaseClient, tenantId: string): void {
   const scoped = new Proxy(storage, {
     get(target, prop, receiver) {
       if (prop === 'from') {
-        return (bucket: string) => scopeFileApi(originalFrom(bucket), tenantId);
+        return (bucket: string) => {
+          const supabaseFiles = scopeFileApi(originalFrom(bucket), tenantId);
+          // Uploaded files live in R2 when it is switched on (storage/r2-files.ts);
+          // the Supabase copy answers for files from before the switch.
+          const r2 = bucket === STORAGE_BUCKET ? getFilesConfig() : null;
+          return r2 ? createR2FileApi(tenantId, r2, supabaseFiles as never) : supabaseFiles;
+        };
       }
       // Bucket management (create/delete/empty bucket) is platform-only.
       const value = Reflect.get(target, prop, receiver);

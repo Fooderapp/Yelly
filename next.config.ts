@@ -27,6 +27,13 @@ if (process.env.SUPABASE_URL) {
   }
 }
 
+// Yelly: uploaded files served from R2 by the sites Worker (files.<sites domain>).
+const yellyFilesHost = process.env.YELLY_FILES_HOST?.trim()
+  || (process.env.YELLY_SITES_DOMAIN?.trim() ? `files.${process.env.YELLY_SITES_DOMAIN.trim()}` : '');
+if (yellyFilesHost) {
+  imageRemotePatterns.push({ protocol: 'https', hostname: yellyFilesHost, pathname: '/**' });
+}
+
 const nextConfig: NextConfig = {
   trailingSlash: false,
   // Yelly: publishing to R2 bundles Ycode's template images and Swiper CSS

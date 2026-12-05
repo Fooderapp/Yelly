@@ -33,7 +33,7 @@ export function channelPrefix(tenantId: string | null | undefined, userId?: stri
  * zone's own records and names that look official.
  */
 export const RESERVED_SLUGS = new Set([
-  'template', 'www', 'app', 'api', 'admin', 'cname', 'fallback', 'mail', 'smtp', 'ftp',
+  'template', 'www', 'app', 'api', 'admin', 'cname', 'fallback', 'files', 'mail', 'smtp', 'ftp',
   'ns1', 'ns2', 'status', 'help', 'support', 'docs', 'blog', 'yelly', 'platform', 'login', 'auth', 'cdn', 'static', 'assets',
 ]);
 

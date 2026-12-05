@@ -8,6 +8,9 @@
  *                             (a customer's root domain → its www address)
  *   sites/<tenantId>/<path>   the site's files, written by the builder's Publish
  *
+ *   assets/<tenantId>/<path>  files uploaded in the builder, served on the files
+ *                             host: https://files.<sites domain>/<tenantId>/<path>
+ *
  * Clean URLs: /about serves sites/<id>/about/index.html.
  */
 
@@ -55,6 +58,31 @@ function respond(obj, status = 200, method = 'GET') {
   return new Response(method === 'HEAD' ? null : obj.body, { status, headers });
 }
 
+/** Uploaded files: files.<domain>/<tenantId>/<path> → assets/<tenantId>/<path>. */
+async function serveFile(request, env, url) {
+  let key;
+  try {
+    key = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+  if (!key || key.split('/').some((s) => s === '..' || s === '.') || key.split('/').length < 2) {
+    return new Response('Not found', { status: 404 });
+  }
+  const obj = await env.SITES.get(`assets/${key}`);
+  if (!obj) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  if (!headers.has('cache-control')) headers.set('cache-control', 'public, max-age=3600');
+  headers.set('etag', obj.httpEtag);
+  // Fonts and images are used from other origins (the builder, customer domains).
+  headers.set('access-control-allow-origin', '*');
+  headers.set('x-content-type-options', 'nosniff');
+  // An uploaded HTML or SVG file must not run as a page on this host.
+  headers.set('content-security-policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+  return new Response(request.method === 'HEAD' ? null : obj.body, { headers });
+}
+
 function notFoundPage(message) {
   return new Response(
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
@@ -71,6 +99,8 @@ export default {
     }
     const url = new URL(request.url);
     const host = url.hostname.toLowerCase();
+
+    if (host.startsWith('files.')) return serveFile(request, env, url);
 
     const site = await siteFor(env, host);
     if (!site) return notFoundPage('This site has not been published yet.');

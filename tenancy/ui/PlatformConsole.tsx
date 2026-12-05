@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 
 import AgenciesSection, { type AgencyRow, loadAgencies } from './AgenciesSection';
+import FilesMigrationSection from './FilesMigrationSection';
 
 interface TenantRow {
   id: string;
@@ -215,6 +216,8 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
         </section>
 
         <AgenciesSection agencies={agencies} onChange={load} />
+
+        <FilesMigrationSection tenants={tenants} />
 
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between">

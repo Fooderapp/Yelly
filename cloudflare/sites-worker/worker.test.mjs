@@ -62,3 +62,18 @@ test('a root domain redirects to its www address, keeping the path', async () =>
   assert.equal(res.headers.get('location'), 'https://www.kovacs.hu/rolunk?x=1');
   assert.equal(await (await worker.fetch(new Request('https://www.kovacs.hu/'), env)).text(), 'home');
 });
+
+test('the files host serves uploaded files with their cache header, nothing outside assets/', async () => {
+  const env = { SITES: fakeBucket({
+    'assets/T1/images/logo.webp': 'img',
+    'sites/T1/index.html': 'secret-ish',
+  }) };
+  const res = await worker.fetch(new Request('https://files.yelly.hu/T1/images/logo.webp'), env);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), 'img');
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.match(res.headers.get('content-security-policy'), /sandbox/);
+  assert.equal((await worker.fetch(new Request('https://files.yelly.hu/../sites/T1/index.html'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://files.yelly.hu/T1/%2e%2e/x'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://files.yelly.hu/T1/missing.png'), env)).status, 404);
+});

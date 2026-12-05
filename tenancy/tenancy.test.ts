@@ -474,6 +474,74 @@ describe('MCP broadcast cache', () => {
   });
 });
 
+describe('uploaded files in R2', () => {
+  const env = {
+    YELLY_ASSETS_STORAGE: 'r2', YELLY_R2_ACCOUNT_ID: 'acc', YELLY_R2_ACCESS_KEY_ID: 'k', YELLY_R2_SECRET_ACCESS_KEY: 's', YELLY_SITES_DOMAIN: 'yelly.hu',
+  };
+
+  function fakeS3(objects: Record<string, string> = {}) {
+    const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const client = {
+      async send(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
+        const name = cmd.constructor.name;
+        sent.push({ name, input: cmd.input });
+        const key = cmd.input.Key as string;
+        if (name === 'HeadObjectCommand' || name === 'GetObjectCommand') {
+          if (!(key in objects)) throw Object.assign(new Error('NotFound'), { name: 'NotFound' });
+          return { ContentType: 'image/png', Body: { transformToByteArray: async () => new TextEncoder().encode(objects[key]) } };
+        }
+        return {};
+      },
+    };
+    return { sent, factory: async () => client as never };
+  }
+
+  it('is off unless switched on, and serves files from the files host', async () => {
+    const { getFilesConfig, publicFileUrl } = await import('./storage/r2-files');
+    assert.equal(getFilesConfig({ ...env, YELLY_ASSETS_STORAGE: '' }), null);
+    const config = getFilesConfig(env)!;
+    assert.equal(config.filesHost, 'files.yelly.hu');
+    assert.equal(publicFileUrl(config, A, 'website/1-a b.png'), `https://files.yelly.hu/${A}/website/1-a%20b.png`);
+  });
+
+  it('keeps each site in its own folder, never overwrites by accident, and refuses escapes', async () => {
+    const { createR2FileApi, getFilesConfig, fileKey } = await import('./storage/r2-files');
+    const s3 = fakeS3({ [`assets/${A}/website/taken.png`]: 'x' });
+    const files = createR2FileApi(A, getFilesConfig(env)!, undefined, s3.factory);
+    const up = await files.upload('website/new.png', new Uint8Array([1]), { contentType: 'image/png', cacheControl: '3600' });
+    assert.equal(up.error, null);
+    const put = s3.sent.find((c) => c.name === 'PutObjectCommand')!;
+    assert.equal(put.input.Key, `assets/${A}/website/new.png`);
+    assert.equal(put.input.CacheControl, 'public, max-age=3600');
+    assert.equal((await files.upload('website/taken.png', 'y')).error?.statusCode, '409');
+    assert.equal((await files.upload('website/taken.png', 'y', { upsert: true })).error, null);
+    assert.throws(() => fileKey(A, '../other/x.png'));
+    assert.equal(files.getPublicUrl('website/new.png').data.publicUrl, `https://files.yelly.hu/${A}/website/new.png`);
+  });
+
+  it('falls back to the Supabase copy for files not moved yet, and removes both', async () => {
+    const { createR2FileApi, getFilesConfig } = await import('./storage/r2-files');
+    const removed: string[][] = [];
+    const legacy = {
+      download: async (path: string) => ({ data: path === 'website/old.png' ? new Blob(['old']) : null, error: path === 'website/old.png' ? null : 'nope' }),
+      remove: async (paths: string[]) => { removed.push(paths); return { data: [], error: null }; },
+    };
+    const s3 = fakeS3();
+    const files = createR2FileApi(A, getFilesConfig(env)!, legacy, s3.factory);
+    const got = await files.download('website/old.png');
+    assert.equal(await (got.data as Blob).text(), 'old');
+    await files.remove(['website/old.png']);
+    assert.deepEqual(removed, [['website/old.png']]);
+    assert.ok(s3.sent.some((c) => c.name === 'DeleteObjectsCommand'));
+  });
+
+  it('reads the storage path from an old Supabase URL', async () => {
+    const { pathFromSupabaseUrl } = await import('./storage/migrate');
+    assert.equal(pathFromSupabaseUrl(`https://x.supabase.co/storage/v1/object/public/assets/${A}/components/c1.webp?v=2`, A), 'components/c1.webp');
+    assert.equal(pathFromSupabaseUrl('https://example.com/x.png', A), null);
+  });
+});
+
 describe('per-tenant upserts', () => {
   it('puts tenant_id in front of conflict targets tenancy made per tenant', async () => {
     const { scopeUpserts, tenantConflictTarget } = await import('./scope-client');
