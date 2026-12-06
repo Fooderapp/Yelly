@@ -199,7 +199,7 @@ function modes() {
 // Frame only where the host says it may; otherwise render the page in the card.
 function chooseDisplay() { const base = frameBase(); return base && covered(base) === true ? 'frame' : 'page'; }
 const MODE_LABEL = { frame: 'Interactive', page: 'Page', shot: 'Snapshot' };
-const CARD_BUILD = '5';
+const CARD_BUILD = '6';
 
 function syncFrame() {
   if (display === 'shot') return;
@@ -249,6 +249,22 @@ function paintDiag() {
   const allowed = yelly.allowedFrames();
   d.textContent = 'card ' + CARD_BUILD + ' · ' + display + ' · frames ' + (allowed === undefined ? 'not reported' : allowed.length ? allowed.join(' ') : 'none')
     + (display === 'page' && diag.size ? ' · ' + Math.round(diag.size / 1000) + 'k/' + diag.parts : '') + (diag.ready ? ' · ' + diag.ready : '');
+  reportContext();
+}
+// Tell the chat what the card shows, so the assistant can see it too.
+let contextTimer = null; let lastContext = '';
+function reportContext() {
+  clearTimeout(contextTimer);
+  contextTimer = setTimeout(() => {
+    if (!state) return;
+    const d = $('diag');
+    const text = 'Yelly site card for "' + state.name + '": showing the ' + view + ' of ' + path + (pick ? ', writing a comment' : '') + (openThread ? ', reading comment #' + openThread.n : '')
+      + '. ' + (state.unpublished || 0) + ' unpublished change(s), ' + (state.comments || []).length + ' open comment(s).'
+      + (doc.error ? ' Page error: ' + doc.error + '.' : '') + ' Status: ' + (d ? d.textContent : '');
+    if (text === lastContext) return;
+    lastContext = text;
+    rpc('ui/update-model-context', { content: [{ type: 'text', text }] }).catch(() => {});
+  }, 400);
 }
 function loadShot(force) {
   const key = view + ' ' + path + ' ' + state.version;
@@ -298,6 +314,7 @@ function paintStage(redrawShot) {
     }
     veil.innerHTML = shot.loading && !shot.url ? '<div class="overlay">Taking a snapshot…</div>' : shot.error ? '<div class="overlay">Could not take a snapshot: ' + esc(shot.error) + '</div>' : '';
   } else veil.innerHTML = '';
+  paintDiag();
 }
 
 function layoutMode() { document.body.classList.toggle('full', (yelly.context || {}).displayMode === 'fullscreen'); }
