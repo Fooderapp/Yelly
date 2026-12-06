@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { NextRequest } from 'next/server';
 
+import { SITE_VIEW_URI as SITE_URI, SITES_VIEW_URI as SITES_URI } from './connector/app-views';
 import { isPlatformAuthorized } from './platform';
 import { prepareTenancy, attachTenant, needsTenantSession } from './proxy-tenancy';
 import { scopeAuthAdmin, scopeStorage, stripTenantPath, tenantPath } from './scope-client';
@@ -525,12 +526,13 @@ describe('account-wide AI connector', () => {
     for (const name of ['add_comment', 'site_card_version', 'site_page', 'site_snapshot']) {
       assert.deepEqual((tools[name]._meta as { ui?: { visibility?: string[] } })?.ui?.visibility, ['app'], `${name} is for the site card only`);
     }
-    assert.equal(tools.list_sites._meta?.ui?.resourceUri, 'ui://yelly/sites.html');
-    assert.equal(tools.show_site._meta?.ui?.resourceUri, 'ui://yelly/site.html');
-    assert.equal(tools.select_site._meta?.ui?.resourceUri, 'ui://yelly/site.html', 'switching shows the card');
+    assert.equal(tools.list_sites._meta?.ui?.resourceUri, SITES_URI);
+    assert.equal(tools.show_site._meta?.ui?.resourceUri, SITE_URI);
+    assert.equal(tools.select_site._meta?.ui?.resourceUri, SITE_URI, 'switching shows the card');
     assert.deepEqual((tools.show_site._meta as Record<string, unknown>)['openai/ui'], { entrypoints: [{ type: 'global' }] }, 'listed in Claude\'s apps');
-    assert.equal((server._registeredTools.publish as { _meta?: { ui?: { resourceUri?: string } } })._meta?.ui?.resourceUri, 'ui://yelly/site.html', 'publishing shows the card');
-    assert.deepEqual(resources, { 'ui://yelly/sites.html': 'text/html;profile=mcp-app', 'ui://yelly/site.html': 'text/html;profile=mcp-app' });
+    assert.equal((server._registeredTools.publish as { _meta?: { ui?: { resourceUri?: string } } })._meta?.ui?.resourceUri, SITE_URI, 'publishing shows the card');
+    assert.deepEqual(resources, { [SITES_URI]: 'text/html;profile=mcp-app', [SITE_URI]: 'text/html;profile=mcp-app' });
+    assert.match(SITE_URI, /^ui:\/\/yelly\/site-[0-9a-f]{10}\.html$/, 'versioned, so hosts fetch a new card');
     assert.notEqual(server._registeredTools.publish.handler, original, 'publish also puts the site live on hosting');
   });
 
@@ -557,8 +559,8 @@ describe('account-wide AI connector', () => {
     await Promise.all([server.connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
     const listSites = tools.find((t) => t.name === 'list_sites')!;
-    assert.deepEqual((listSites._meta as { ui?: { resourceUri?: string } })?.ui?.resourceUri, 'ui://yelly/sites.html');
-    const read = await client.readResource({ uri: 'ui://yelly/sites.html' });
+    assert.deepEqual((listSites._meta as { ui?: { resourceUri?: string } })?.ui?.resourceUri, SITES_URI);
+    const read = await client.readResource({ uri: SITES_URI });
     assert.equal(read.contents[0].mimeType, 'text/html;profile=mcp-app');
     assert.match(String((read.contents[0] as { text?: string }).text), /select_site/);
     await client.close();
@@ -603,6 +605,17 @@ describe('site card', () => {
     assert.doesNotThrow(() => new Function(script));
     assert.ok(out.indexOf('__yellyPath') > out.indexOf('<body>'), 'the script runs in the body');
     assert.doesNotMatch(staticPage('<p>x</p>', 'https://yelly.hu', { path: '/</script><b>' }), /<\/script><b>/, 'the path cannot close the script');
+  });
+
+  it('sends a large page in parts under the host limit', async () => {
+    const { pagePart, PAGE_PART_CHARS } = await import('./connector/page-html');
+    const html = 'x'.repeat(PAGE_PART_CHARS * 2 + 10);
+    const parts = [0, 1, 2].map((i) => pagePart(html, i));
+    assert.deepEqual(parts.map((p) => [p.part, p.parts, p.total]), [[0, 3, html.length], [1, 3, html.length], [2, 3, html.length]]);
+    assert.equal(parts.map((p) => p.html).join(''), html);
+    assert.ok(parts.every((p) => p.html.length <= PAGE_PART_CHARS && PAGE_PART_CHARS < 150_000));
+    assert.equal(pagePart('<p>small</p>', 5).parts, 1);
+    assert.equal(pagePart('<p>small</p>', 5).html, '<p>small</p>');
   });
 
   it('keeps connector URLs lower case', async () => {

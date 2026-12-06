@@ -30,7 +30,8 @@ function sign(payload: string, secret: string): string {
 }
 
 export function createPreviewToken(tenantId: string, secret: string, now = Date.now()): string {
-  const payload = b64url(`${tenantId}.${Math.floor(now / 1000) + TTL_SECONDS}`);
+  // Rounded up to 10 minutes: the same link (and page HTML) for a while, valid at least TTL_SECONDS.
+  const payload = b64url(`${tenantId}.${Math.ceil((now / 1000 + TTL_SECONDS) / 600) * 600}`);
   return `${payload}.${sign(payload, secret)}`;
 }
 

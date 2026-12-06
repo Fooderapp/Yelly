@@ -9,9 +9,9 @@
  * MCP Apps just show the tool's text.
  */
 
+import { createHash } from 'node:crypto';
+
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
-export const SITES_VIEW_URI = 'ui://yelly/sites.html';
-export const SITE_VIEW_URI = 'ui://yelly/site.html';
 
 const BRIDGE = `
 const pending = new Map(); let nextId = 1;
@@ -98,6 +98,7 @@ body.full .stage { height: calc(100vh - 210px); min-height: 320px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chips button { padding: 3px 9px; font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
+.diag { font-size: 10px; color: #a3a3a3; font-family: ui-monospace, monospace; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--card); color: var(--muted); }
 .badge.warn { background: rgba(234,179,8,.15); color: #b45309; }
@@ -198,6 +199,7 @@ function modes() {
 // Frame only where the host says it may; otherwise render the page in the card.
 function chooseDisplay() { const base = frameBase(); return base && covered(base) === true ? 'frame' : 'page'; }
 const MODE_LABEL = { frame: 'Interactive', page: 'Page', shot: 'Snapshot' };
+const CARD_BUILD = '5';
 
 function syncFrame() {
   if (display === 'shot') return;
@@ -211,6 +213,20 @@ function armReadyTimer() {
   // The draft preview says "ready"; if it never does, the host blocked it.
   readyTimer = setTimeout(() => { if (!frameReady && display === 'frame') { display = 'page'; lastNote = ''; render(); } }, 8000);
 }
+async function fetchPage(p, m) {
+  let html = ''; let total = -1;
+  for (let part = 0; part < 200; part++) {
+    const r = await yelly.callTool('site_page', { path: p, mode: m, part });
+    if (r && r.isError) throw new Error(textOf(r));
+    const sc = r && r.structuredContent;
+    if (!sc || typeof sc.html !== 'string') throw new Error('The chat did not hand the page to the card' + (r && r.content && r.content[0] && r.content[0].text ? ' (' + String(r.content[0].text).slice(0, 80) + ')' : ''));
+    if (total >= 0 && sc.total !== total) { html = ''; part = -1; total = -1; continue; }
+    total = sc.total; html += sc.html;
+    diag.parts = sc.parts; diag.size = total;
+    if (part + 1 >= sc.parts) break;
+  }
+  return html;
+}
 function loadPage(force) {
   const key = view + ' ' + path;
   const version = key + ' ' + state.version;
@@ -218,13 +234,21 @@ function loadPage(force) {
   const keepScroll = doc.key && doc.key.indexOf(key + ' ') === 0;
   doc = { key: version, html: keepScroll ? doc.html : null, loading: true, error: null };
   paintStage();
-  yelly.callTool('site_page', { path, mode: view, scroll: keepScroll ? pageScroll : 0 }).then((r) => {
+  fetchPage(path, view).then((html) => {
     if (doc.key !== version) return;
-    if (r && r.isError) throw new Error(textOf(r));
-    doc = { key: version, html: r.structuredContent.html, loading: false, error: null };
-    const f = frame(); if (f) { frameReady = false; f.srcdoc = doc.html; }
+    doc = { key: version, html: html.replace('window.__yellyScroll=0;', 'window.__yellyScroll=' + Math.round(keepScroll ? pageScroll : 0) + ';'), loading: false, error: null };
+    const f = frame(); if (f) { frameReady = false; diag.ready = 'waiting'; f.srcdoc = doc.html; watchReady(); }
     paintStage();
   }).catch((e) => { if (doc.key !== version) return; doc = { key: version, html: null, loading: false, error: (e && e.message) || String(e) }; paintStage(); });
+}
+const diag = { parts: 0, size: 0, ready: '' };
+let watchTimer = null;
+function watchReady() { clearTimeout(watchTimer); watchTimer = setTimeout(() => { if (!frameReady) { diag.ready = 'no start'; paintDiag(); } }, 6000); }
+function paintDiag() {
+  const d = $('diag'); if (!d) return;
+  const allowed = yelly.allowedFrames();
+  d.textContent = 'card ' + CARD_BUILD + ' · ' + display + ' · frames ' + (allowed === undefined ? 'not reported' : allowed.length ? allowed.join(' ') : 'none')
+    + (display === 'page' && diag.size ? ' · ' + Math.round(diag.size / 1000) + 'k/' + diag.parts : '') + (diag.ready ? ' · ' + diag.ready : '');
 }
 function loadShot(force) {
   const key = view + ' ' + path + ' ' + state.version;
@@ -308,7 +332,7 @@ function render() {
       + '<div class="row"><button class="primary" id="askai">Ask AI to fix</button></div></div>' : '')
     + (s.pages && s.pages.length > 1 ? '<div class="pages">' + s.pages.map((p) => '<button data-path="' + esc(p.path) + '" class="' + (p.path === path ? 'on' : '') + '">' + esc(p.name) + '</button>').join('') + '</div>' : '')
     + '<div class="row"><button class="primary" id="publish"' + (pending || !s.published ? '' : ' disabled') + '>Publish</button>'
-    + '<button id="editor">Open in editor</button>' + (s.url ? '<button id="open">Open site</button>' : '') + '</div><div class="note" id="note">' + esc(lastNote) + '</div>';
+    + '<button id="editor">Open in editor</button>' + (s.url ? '<button id="open">Open site</button>' : '') + '</div><div class="note" id="note">' + esc(lastNote) + '</div><div class="diag" id="diag"></div>';
   root.querySelectorAll('[data-view]').forEach((el) => el.onclick = () => { if (view === el.dataset.view) return; view = el.dataset.view; commenting = false; pick = null; display = null; render(); });
   root.querySelectorAll('[data-path]').forEach((el) => el.onclick = () => go(el.dataset.path));
   root.querySelectorAll('.chips [data-thread]').forEach((el) => el.onclick = () => { openThread = (state.comments || []).find((c) => c.id === el.dataset.thread) || null; render(); });
@@ -326,6 +350,7 @@ function render() {
   if (display === 'page') loadPage(false);
   if (display === 'shot') loadShot(false);
   paintStage(display === 'shot');
+  paintDiag();
   syncFrame();
 }
 function go(p) { if (!p || p === path && display !== 'frame') return; path = p; pick = null; openThread = null; pageScroll = 0; render(); }
@@ -407,7 +432,7 @@ window.addEventListener('message', (event) => {
   const m = event.data; const f = frame();
   if (!m || m.source !== 'yelly-preview' || !f || event.source !== f.contentWindow) return;
   if (m.type === 'ready') {
-    frameReady = true; clearTimeout(readyTimer);
+    frameReady = true; clearTimeout(readyTimer); diag.ready = 'ready ' + (m.text != null ? m.text + ' chars' : ''); paintDiag();
     if (display === 'frame' && m.path && m.path !== path) { path = m.path; render(); }
     syncFrame();
   }
@@ -425,3 +450,8 @@ yelly.onResult = (result) => {
   if (sc && sc.just_published) { view = 'live'; display = null; lastNote = 'Published. This is the live site.'; render(); }
 };
 `);
+
+// Versioned addresses: a host that keeps a view's HTML fetches the new one when it changes.
+const version = (html: string) => createHash('sha256').update(html).digest('hex').slice(0, 10);
+export const SITES_VIEW_URI = `ui://yelly/sites-${version(SITES_VIEW_HTML)}.html`;
+export const SITE_VIEW_URI = `ui://yelly/site-${version(SITE_VIEW_HTML)}.html`;

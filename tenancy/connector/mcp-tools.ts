@@ -31,7 +31,7 @@ import { ACCOUNT_TOKEN_HEADER, selectSite } from './account-tokens';
 import { APP_MIME_TYPE, SITE_VIEW_HTML, SITE_VIEW_URI, SITES_VIEW_HTML, SITES_VIEW_URI } from './app-views';
 import { createPreviewToken, PREVIEW_PREFIX, previewSecret } from './preview-link';
 import { cardFrameDomains } from './card-domains';
-import { MAX_PAGE_BYTES, PAGE_RESOURCE_HOSTS, staticPage } from './page-html';
+import { MAX_PAGE_BYTES, PAGE_RESOURCE_HOSTS, pagePart, staticPage } from './page-html';
 import { getBrowserConfig, siteSnapshot } from './screenshot';
 
 export const CONNECTOR_INSTRUCTIONS = `
@@ -108,6 +108,9 @@ async function sitePages(tenantId: string): Promise<Array<{ id: string; name: st
     .sort((a, b) => (a.path === '/' ? -1 : b.path === '/' ? 1 : 0))
     .slice(0, 12);
 }
+
+/** Rendered pages for the card, between the calls that fetch their parts (per server instance). */
+const pageCache = new Map<string, { html: string; at: number }>();
 
 /** Changes whenever the draft changes: the newest edit across the site's design tables. */
 async function siteVersion(tenantId: string): Promise<string> {
@@ -328,38 +331,47 @@ export function registerConnectorTools(server: McpServer): void {
     'site_page',
     {
       title: 'Site page',
-      description: 'Used by the site card: a page of the site, ready to show inside the card.',
+      description: 'Used by the site card: a page of the site, ready to show inside the card, in parts.',
       inputSchema: {
         path: z.string().max(500).regex(/^\//).default('/'),
         mode: z.enum(['draft', 'live']).default('draft'),
-        scroll: z.number().min(0).max(1_000_000).optional(),
+        part: z.number().int().min(0).max(200).default(0),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: { ui: { visibility: ['app'] } },
     },
-    async ({ path, mode, scroll }) => {
+    async ({ path, mode, part }) => {
       try {
         const { tenantId, baseUrl } = await requestContext();
         if (!tenantId) return failure(new Error('No site selected'));
-        const tenant = await tenantRow(tenantId);
-        if (!tenant) return failure(new Error('Site not found'));
         const clean = path.split(/[?#]/)[0] || '/';
-        const preview = await previewUrl(tenantId, baseUrl);
-        const live = sitesDomain ? `https://${tenant.slug}.${sitesDomain}` : siteUrl(tenant, sitesDomain);
-        const target = mode === 'draft'
-          ? (preview ? preview + (clean === '/' ? '' : clean) : null)
-          : (live ? live + clean : null);
-        if (!target) return failure(new Error(mode === 'draft' ? 'The draft preview is not set up' : 'Not published yet'));
-        const res = await fetch(target, { headers: { accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(20000), cache: 'no-store' });
-        if (!res.ok) return failure(new Error(res.status === 404 ? 'This page does not exist' : `The page answered ${res.status}`));
-        const html = await res.text();
-        if (html.length > MAX_PAGE_BYTES) return failure(new Error('This page is too large to show here; open it instead'));
-        const origin = new URL(res.url || target).origin;
-        const origins = [baseUrl, preview, live, siteUrl(tenant, sitesDomain)]
-          .filter((u): u is string => !!u).map((u) => new URL(u).origin);
+        const key = `${tenantId}|${mode}|${clean}`;
+        let cached = pageCache.get(key);
+        // Part 0 always renders afresh; later parts reuse it (a minute at most).
+        if (part === 0 || !cached || Date.now() - cached.at > 60_000) {
+          const tenant = await tenantRow(tenantId);
+          if (!tenant) return failure(new Error('Site not found'));
+          const preview = await previewUrl(tenantId, baseUrl);
+          const live = sitesDomain ? `https://${tenant.slug}.${sitesDomain}` : siteUrl(tenant, sitesDomain);
+          const target = mode === 'draft'
+            ? (preview ? preview + (clean === '/' ? '' : clean) : null)
+            : (live ? live + clean : null);
+          if (!target) return failure(new Error(mode === 'draft' ? 'The draft preview is not set up' : 'Not published yet'));
+          const res = await fetch(target, { headers: { accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(20000), cache: 'no-store' });
+          if (!res.ok) return failure(new Error(res.status === 404 ? 'This page does not exist' : `The page answered ${res.status}`));
+          const raw = await res.text();
+          if (raw.length > MAX_PAGE_BYTES) return failure(new Error('This page is too large to show here; open it instead'));
+          const origin = new URL(res.url || target).origin;
+          const origins = [baseUrl, preview, live, siteUrl(tenant, sitesDomain)]
+            .filter((u): u is string => !!u).map((u) => new URL(u).origin);
+          cached = { html: staticPage(raw, origin, { path: clean, origins }), at: Date.now() };
+          pageCache.set(key, cached);
+          if (pageCache.size > 50) pageCache.delete(pageCache.keys().next().value as string);
+        }
+        const slice = pagePart(cached.html, part);
         return {
-          content: [{ type: 'text' as const, text: `Page ${clean} ready.` }],
-          structuredContent: { html: staticPage(html, origin, { path: clean, scroll, origins }), path: clean, mode },
+          content: [{ type: 'text' as const, text: `Page ${clean}, part ${slice.part + 1} of ${slice.parts}.` }],
+          structuredContent: { ...slice, path: clean, mode },
         };
       } catch (error) {
         return failure(error);

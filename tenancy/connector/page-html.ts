@@ -13,7 +13,19 @@
 /** Hosts a rendered page loads styles, images and fonts from, besides the sites domain. */
 export const PAGE_RESOURCE_HOSTS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
 
-export const MAX_PAGE_BYTES = 3_000_000;
+export const MAX_PAGE_BYTES = 6_000_000;
+
+/**
+ * Claude hands a tool result over ~150,000 characters to its sandbox instead of
+ * the view, so a page goes to the card in parts.
+ */
+export const PAGE_PART_CHARS = 90_000;
+
+export function pagePart(html: string, part: number): { html: string; part: number; parts: number; total: number } {
+  const parts = Math.max(1, Math.ceil(html.length / PAGE_PART_CHARS));
+  const index = Math.min(Math.max(0, Math.floor(part)), parts - 1);
+  return { html: html.slice(index * PAGE_PART_CHARS, (index + 1) * PAGE_PART_CHARS), part: index, parts, total: html.length };
+}
 
 const PIN_STYLE = 'position:absolute;z-index:2147483646;width:26px;height:26px;margin-top:-26px;border-radius:11px 11px 11px 2px;'
   + 'background:#3b82f6;color:#fff;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);font:600 11px/22px -apple-system,Inter,sans-serif;'
@@ -89,7 +101,7 @@ function init(){
   document.body.appendChild(layer); document.body.appendChild(outline);
   if (window.__yellyScroll) window.scrollTo(0, window.__yellyScroll);
   if (window.ResizeObserver) new ResizeObserver(render).observe(document.body);
-  post({ type: 'ready', path: path });
+  post({ type: 'ready', path: path, text: (document.body.innerText || '').length });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();`.replace('__PIN__', PIN_STYLE);
