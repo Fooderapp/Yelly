@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { base62ToUuid } from '@/lib/convertion-utils';
 import { getAssetProxyUrl, getInlineSvgAssetUrl, isAssetOfType, withSvgIntrinsicSize, ASSET_CATEGORIES } from '@/lib/asset-utils';
+import { getAssetSecurityHeaders } from '@/lib/asset-response-headers';
 import { getAssetForProxy } from '@/lib/repositories/assetRepository';
 import { getSupabaseAdmin } from '@/lib/supabase-server';
 import { STORAGE_BUCKET } from '@/lib/asset-constants';
@@ -51,6 +52,22 @@ function isResizableBitmap(mimeType: string | null | undefined): boolean {
   if (mimeType === 'image/svg+xml') return false;
   if (mimeType === 'image/gif') return false;
   return true;
+}
+
+/** Vercel's CDN does not cache function responses above 10 MB. */
+const EDGE_CACHEABLE_MAX_BYTES = 10_000_000;
+
+/**
+ * Files a CDN can't cache through this route: video and audio (players and
+ * crawlers fetch them with range requests, and 206 responses are not cached)
+ * and anything over the 10 MB limit. These redirect to Supabase Storage's CDN,
+ * so crawler re-fetches don't stream the whole file through the server each
+ * time. The redirect itself is cached (storage paths never change for an asset).
+ */
+function shouldRedirectToStorage(asset: { mime_type: string | null; file_size: number | null }): boolean {
+  const mimeType = asset.mime_type || '';
+  if (mimeType.startsWith('video/') || mimeType.startsWith('audio/')) return true;
+  return (asset.file_size ?? 0) > EDGE_CACHEABLE_MAX_BYTES;
 }
 
 export async function GET(
@@ -98,10 +115,7 @@ export async function GET(
         status: 200,
         headers: {
           'Content-Type': 'image/svg+xml; charset=utf-8',
-          // Defense in depth: never let a user-uploaded SVG run scripts in
-          // our origin if something embeds it as a document instead of an <img>.
-          'Content-Security-Policy': "script-src 'none'",
-          'X-Content-Type-Options': 'nosniff',
+          ...getAssetSecurityHeaders(asset.mime_type),
         },
       });
     }
@@ -110,6 +124,8 @@ export async function GET(
     if (canonicalPath && requestedName !== canonicalPath.split('/').slice(3).join('/')) {
       return redirectToCanonical(canonicalPath);
     }
+
+    const fileName = name[name.length - 1];
 
     const supabase = await getSupabaseAdmin();
     if (!supabase) {
@@ -121,6 +137,14 @@ export async function GET(
       .getPublicUrl(asset.storage_path);
 
     const isImage = isAssetOfType(asset.mime_type, ASSET_CATEGORIES.IMAGES);
+    const transform = parseTransformParams(url.searchParams);
+
+    if (!(transform && isImage) && shouldRedirectToStorage(asset)) {
+      return new Response(null, {
+        status: 307,
+        headers: { Location: urlData.publicUrl },
+      });
+    }
 
     // Forward Range requests for media (video/audio). Safari refuses to play
     // a video unless the server responds with 206 Partial Content, so we proxy
@@ -136,7 +160,6 @@ export async function GET(
       return new Response('Not found', { status: 404 });
     }
 
-    const transform = parseTransformParams(url.searchParams);
     // Resize the fetched original in-process with sharp. GIFs are excluded via
     // isResizableBitmap — Sharp flattens animated frames into a single static
     // image, so they fall through and stream as raw bytes below.
@@ -167,12 +190,14 @@ export async function GET(
           : pipeline.webp({ quality: transform.quality });
 
         const resized = await pipeline.toBuffer();
+        const outputType = isAvif ? 'image/avif' : 'image/webp';
 
         return new Response(new Uint8Array(resized), {
           status: 200,
           headers: {
-            'Content-Type': isAvif ? 'image/avif' : 'image/webp',
+            'Content-Type': outputType,
             'Content-Length': resized.length.toString(),
+            ...getAssetSecurityHeaders(outputType),
           },
         });
       } catch {
@@ -184,6 +209,7 @@ export async function GET(
           headers: {
             'Content-Type': asset.mime_type || 'application/octet-stream',
             'Content-Length': buffer.length.toString(),
+            ...getAssetSecurityHeaders(asset.mime_type, fileName),
           },
         });
       }
@@ -195,6 +221,7 @@ export async function GET(
     const headers = new Headers({
       'Content-Type': asset.mime_type || 'application/octet-stream',
       'Accept-Ranges': 'bytes',
+      ...getAssetSecurityHeaders(asset.mime_type, fileName),
     });
 
     const contentRange = response.headers.get('content-range');

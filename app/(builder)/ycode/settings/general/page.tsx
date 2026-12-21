@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -27,8 +27,11 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { useAssetsStore } from '@/stores/useAssetsStore';
+import { useGlobalsStore } from '@/stores/useGlobalsStore';
+import { useRole } from '@/hooks/use-role';
 import type { SitemapSettings, SitemapMode, SitemapChangeFrequency, Asset } from '@/types';
 import { ARD_JSON_SETTING_KEY, getArdManifestError, serializeArdManifest } from '@/lib/ard-manifest';
+import { buildFieldGroups } from '@/lib/collection-field-utils';
 import { normalizeSitemapSettings } from '@/lib/sitemap-settings';
 import { getTimezoneOptions } from '@/lib/setting-utils';
 import { getDetectedTimezone, isCloudVersion } from '@/lib/utils';
@@ -42,6 +45,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import CodeEditorFieldVariables from '../../components/CodeEditorFieldVariables';
 import FileManagerDialog from '../../components/FileManagerDialog';
 import { toast } from 'sonner';
 import { ASSET_CATEGORIES } from '@/lib/asset-constants';
@@ -78,6 +82,13 @@ export default function GeneralSettingsPage() {
   const [customCodeHead, setCustomCodeHead] = useState(storedCustomCodeHead || '');
   const [customCodeBody, setCustomCodeBody] = useState(storedCustomCodeBody || '');
   const [isSavingCustomCode, setIsSavingCustomCode] = useState(false);
+  const customCodeHeadRef = useRef<HTMLTextAreaElement | null>(null);
+  const customCodeBodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const globals = useGlobalsStore((state) => state.globals);
+  const globalFieldGroups = useMemo(
+    () => buildFieldGroups({ parentCollectionLayers: [], fieldsByCollectionId: {}, collections: [], globals }),
+    [globals],
+  );
 
   // Initialize Ycode badge from store
   const storedYcodeBadge = getSettingByKey('ycode_badge') as boolean | null;
@@ -290,6 +301,7 @@ export default function GeneralSettingsPage() {
   }, []);
 
   // Reset project state
+  const { role } = useRole();
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
 
@@ -526,36 +538,38 @@ export default function GeneralSettingsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-10 bg-secondary/20 p-8 rounded-lg">
-              <div>
-                <FieldLegend>Danger zone</FieldLegend>
-              </div>
-
-              <div className="col-span-2 grid grid-cols-2 gap-5">
-
-                <div className="col-span-2 flex items-center gap-6">
-
-                  <div className="flex flex-col gap-2">
-                    <FieldLabel>
-                      Reset project
-                    </FieldLabel>
-                    <FieldDescription>
-                      Reset your project to a blank canvas. This will permanently delete all pages, CMS collections, assets, and settings.
-                    </FieldDescription>
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => setShowResetDialog(true)}
-                      >
-                        Reset project
-                      </Button>
-                    </div>
-                  </div>
+            {role === 'owner' && (
+              <div className="grid grid-cols-3 gap-10 bg-secondary/20 p-8 rounded-lg">
+                <div>
+                  <FieldLegend>Danger zone</FieldLegend>
                 </div>
 
+                <div className="col-span-2 grid grid-cols-2 gap-5">
+
+                  <div className="col-span-2 flex items-center gap-6">
+
+                    <div className="flex flex-col gap-2">
+                      <FieldLabel>
+                        Reset project
+                      </FieldLabel>
+                      <FieldDescription>
+                        Reset your project to a blank canvas. This will permanently delete all pages, CMS collections, assets, and settings.
+                      </FieldDescription>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => setShowResetDialog(true)}
+                        >
+                          Reset project
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
               </div>
-            </div>
+            )}
 
           </TabsContent>
 
@@ -769,13 +783,25 @@ export default function GeneralSettingsPage() {
                   </FieldLabel>
                   <FieldDescription>
                     Enter code that will be injected into the &lt;head&gt; tag on every page of your site.
+                    Global variables can be added with {'{{Globals.Name}}'}.
                   </FieldDescription>
-                  <CodeEditor
-                    value={customCodeHead}
-                    onValueChange={setCustomCodeHead}
-                    placeholder={'<script src="..."></script>\n<link rel="stylesheet" href="...">'}
-                    className="min-h-30"
-                  />
+                  <div className="relative">
+                    <CodeEditor
+                      textareaRef={customCodeHeadRef}
+                      value={customCodeHead}
+                      onValueChange={setCustomCodeHead}
+                      placeholder={'<script src="..."></script>\n<link rel="stylesheet" href="...">'}
+                      className="min-h-30"
+                    />
+                    <CodeEditorFieldVariables
+                      fieldGroups={globalFieldGroups}
+                      allFields={undefined}
+                      collections={undefined}
+                      textareaRef={customCodeHeadRef}
+                      value={customCodeHead}
+                      onValueChange={setCustomCodeHead}
+                    />
+                  </div>
                 </Field>
 
                 <Field className="col-span-2">
@@ -784,13 +810,25 @@ export default function GeneralSettingsPage() {
                   </FieldLabel>
                   <FieldDescription>
                     Enter code that will be injected before the &lt;/body&gt; tag on every page of your site.
+                    Global variables can be added with {'{{Globals.Name}}'}.
                   </FieldDescription>
-                  <CodeEditor
-                    value={customCodeBody}
-                    onValueChange={setCustomCodeBody}
-                    placeholder={'<script>...</script>'}
-                    className="min-h-30"
-                  />
+                  <div className="relative">
+                    <CodeEditor
+                      textareaRef={customCodeBodyRef}
+                      value={customCodeBody}
+                      onValueChange={setCustomCodeBody}
+                      placeholder={'<script>...</script>'}
+                      className="min-h-30"
+                    />
+                    <CodeEditorFieldVariables
+                      fieldGroups={globalFieldGroups}
+                      allFields={undefined}
+                      collections={undefined}
+                      textareaRef={customCodeBodyRef}
+                      value={customCodeBody}
+                      onValueChange={setCustomCodeBody}
+                    />
+                  </div>
                 </Field>
 
                 <FieldSeparator className="col-span-2" />

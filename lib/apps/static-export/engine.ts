@@ -19,11 +19,13 @@ import {
 } from '@/lib/font-utils'
 import type { FontPreload } from '@/lib/font-utils'
 import { getLcpFontPreloads } from '@/lib/font-preload'
+import { loadHtmlGlobals } from '@/lib/page-fetcher'
 import { generateColorVariablesCss } from '@/lib/repositories/colorVariableRepository'
 import { getAssetById } from '@/lib/repositories/assetRepository'
 import { getPublishedFonts } from '@/lib/repositories/fontRepository'
 import { getSettingByKey } from '@/lib/repositories/settingsRepository'
 import { getTranslationsByLocale } from '@/lib/repositories/translationRepository'
+import { resolveCustomCodePlaceholders } from '@/lib/resolve-cms-variables'
 import { getSupabaseAdmin } from '@/lib/supabase-server'
 import { getSiteBaseUrl } from '@/lib/url-utils'
 
@@ -32,6 +34,7 @@ import type { Locale, Page, PageFolder, Translation } from '@/types'
 import { collectPublicAssets, collectSupabaseAssets } from './asset-bundler'
 import { getExportConfig, saveLastExportJob } from './config'
 import { buildDocument, SWIPER_CSS_PATH } from './document'
+import { urlPathToSafeKey } from './path-safety'
 import { pagePathFromOutputKey } from './paths'
 import {
   buildTranslationsMap,
@@ -57,6 +60,7 @@ import { createS3Writer } from './writers/s3'
  */
 const ABSOLUTE_ASSET_RE = /(?<=["'\s,=])\/(?=a\/[A-Za-z0-9]{22}\/|ycode\/layouts\/assets\/|swiper-minimal\.css)/g
 const INTERNAL_LINK_RE = /href="\/([^"]*?)"/g
+const PUBLIC_ASSET_URL_RE = /\/ycode\/layouts\/assets\/[A-Za-z0-9._/-]+/g
 
 function relativizePaths(html: string, outputKey: string): string {
   const depth = outputKey.split('/').length - 1
@@ -160,6 +164,7 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
       publishedAt,
       globalCanonicalUrl,
       localeResult,
+      globals,
     ] = await Promise.all([
       client
         .from('page_folders')
@@ -178,12 +183,18 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
         .select('*')
         .eq('is_published', true)
         .is('deleted_at', null),
+      loadHtmlGlobals(true),
     ])
     if (folderResult.error) {
       throw new Error(`Failed to fetch folders: ${folderResult.error.message}`)
     }
     const folders = (folderResult.data ?? []) as PageFolder[]
     const locales = (localeResult.data ?? []) as Locale[]
+    const codeOptions = { globals: globals.variables }
+    const [siteCustomCodeHead, siteCustomCodeBody] = await Promise.all([
+      resolveCustomCodePlaceholders(globalCustomCodeHead || '', null, [], true, codeOptions),
+      resolveCustomCodePlaceholders(globalCustomCodeBody || '', null, [], true, codeOptions),
+    ])
 
     // The export always covers the default locale, plus one pass per
     // non-default published locale (writing to `<code>/...`).
@@ -241,6 +252,8 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
           })
           const html = buildDocument({
             page: resolved.page,
+            seoTitle: resolved.seoTitle,
+            seoDescription: resolved.seoDescription,
             bodyHtml: resolved.bodyHtml,
             bodyClasses: resolved.bodyClasses,
             lang: resolved.lang,
@@ -253,8 +266,8 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
             fontPreloads: fontPreloads.concat(getLcpFontPreloads(googleCss, resolved.lcpTextFont)),
             includeSwiper: resolved.hasSlider,
             interactions: resolved.interactions,
-            globalCustomCodeHead: globalCustomCodeHead ?? null,
-            globalCustomCodeBody: globalCustomCodeBody ?? null,
+            globalCustomCodeHead: siteCustomCodeHead || null,
+            globalCustomCodeBody: siteCustomCodeBody || null,
             pageCustomCodeHead: resolved.pageCustomCodeHead,
             pageCustomCodeBody: resolved.pageCustomCodeBody,
             publishedAt: typeof publishedAt === 'string' ? publishedAt : null,
@@ -266,8 +279,8 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
           // Collect Ycode's built-in placeholder URLs referenced from this
           // page so we can ship them alongside the HTML for fully
           // self-contained hosting (collect before relativizing).
-          for (const match of html.matchAll(/\/ycode\/layouts\/assets\/[^"'\s)]+/g)) {
-            referencedAssetPaths.add(match[0])
+          for (const match of html.matchAll(PUBLIC_ASSET_URL_RE)) {
+            if (urlPathToSafeKey(match[0])) referencedAssetPaths.add(match[0])
           }
 
           // When a page contains a slider, bundle Ycode's minimal Swiper CSS
@@ -304,7 +317,7 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
     }
 
     {
-      const ctx: LocaleContext = { locale: defaultLocale, translations: {} }
+      const ctx: LocaleContext = { locale: defaultLocale, translations: {}, globals }
       for (const page of pages) {
         await renderPage(page, ctx)
       }
@@ -312,7 +325,7 @@ export async function exportSite(presetJobId?: string, options: ExportSiteOption
 
     for (const locale of additionalLocales) {
       const translationsMap = translationsByLocale.get(locale.id) ?? {}
-      const ctx: LocaleContext = { locale, translations: translationsMap }
+      const ctx: LocaleContext = { locale, translations: translationsMap, globals }
       for (const page of pages) {
         await renderPage(page, ctx)
       }

@@ -10,6 +10,7 @@ import { getFieldsByCollectionId } from '@/lib/repositories/collectionFieldRepos
 import { enrichItemsWithCountValues } from '@/lib/repositories/collectionCountRepository';
 import { getLocaleScaffoldTranslations, getCmsTranslationsForItems, getPageTranslationsForLocale } from '@/lib/repositories/translationRepository';
 import { getTranslatableKey, slimTranslations, translatePageCustomCode } from '@/lib/locale-runtime';
+import { packPageTranslations, unpackPageTranslations, type CachedPageData } from '@/lib/translation-pack';
 import type { Page, PageFolder, PageLayers, PageSettings, Component, ComponentVariable, CollectionItemWithValues, CollectionField, Layer, CollectionPaginationMeta, Translation, Locale } from '@/types';
 import { getCollectionVariable, getClassesString, resolveFieldValue, evaluateVisibility, evaluateCondition, getLayerHtmlTag, filterDisabledSliderLayers, applyCustomAttributesToHtml, isTextContentLayer } from '@/lib/layer-utils';
 import { isFieldVariable, isAssetVariable, createDynamicTextVariable, createDynamicRichTextVariable, createAssetVariable, getDynamicTextContent, getVariableStringValue, getAssetId, resolveDesignStyles } from '@/lib/variable-utils';
@@ -18,7 +19,7 @@ import { buildImageSizes, generateImageSrcset, getOptimizedImageUrl, getAssetPro
 import { resolveComponents, applyComponentOverrides } from '@/lib/resolve-components';
 import { createOnDemandComponentList, ensureReferencedComponents } from '@/lib/page-component-loader';
 import { getComponentVariantLayers } from '@/lib/component-variant-utils';
-import { isTiptapDoc, hasBlockElementsWithResolver, RESTRICTIVE_BLOCK_TAGS, getRichTextLayout, type RichTextLayout } from '@/lib/tiptap-utils';
+import { isTiptapDoc, hasBlockElementsWithResolver, hasVariableNode, RESTRICTIVE_BLOCK_TAGS, getRichTextLayout, type RichTextLayout } from '@/lib/tiptap-utils';
 import { castValue, parseMultiReferenceValue, remapLayerIdsForCollectionItem } from '@/lib/collection-utils';
 import { isValidUUID } from '@/lib/utils';
 import { DEFAULT_TEXT_STYLES, flattenTiptapParagraphs, getTextStyleClasses } from '@/lib/text-format-utils';
@@ -57,7 +58,7 @@ import { getAssetsByIds } from '@/lib/repositories/assetRepository';
 import { isVirtualAssetField, findDisplayField, hasDynamicDateRule, isDynamicDateCondition, buildGlobalsMetaMap, buildGlobalsValueMap, mergeGlobalsIntoFieldData, MULTI_ASSET_COLLECTION_ID, type GlobalFieldMeta } from '@/lib/collection-field-utils';
 import { getDefaultFormatId, isFormatValidForFieldType } from '@/lib/variable-format-utils';
 import type { DynamicVisibilityCondition, FieldVariable, AssetVariable, DynamicTextVariable, DynamicRichTextVariable, LinkSettings } from '@/types';
-import type { DesignColorVariable } from '@/types';
+import type { DesignColorVariable, GlobalVariable } from '@/types';
 
 // Cached map provider tokens for synchronous use inside layerToHtml.
 // Set by ensureMapTokens() before HTML generation begins.
@@ -177,16 +178,16 @@ export function slimPageData(data: PageData): PageData {
   };
 }
 
-export type PageDataCore = Omit<PageData, 'pageLayers'>;
+export type PageDataCore = CachedPageData<Omit<PageData, 'pageLayers'>>;
 
+/** Split page data into two data-cache entries, each under the 2 MB limit. */
 export function splitPageData(data: PageData): { core: PageDataCore; layers: Layer[] } {
-  const slimmed = slimPageData(data);
-  const { pageLayers, ...core } = slimmed;
-  return { core, layers: pageLayers.layers || [] };
+  const { pageLayers, ...rest } = slimPageData(data);
+  return { core: packPageTranslations(rest), layers: pageLayers.layers || [] };
 }
 
 export function reassemblePageData(core: PageDataCore, layers: Layer[]): PageData {
-  return { ...core, pageLayers: { layers } as PageLayers };
+  return { ...unpackPageTranslations<Omit<PageData, 'pageLayers'>>(core), pageLayers: { layers } as PageLayers };
 }
 
 /**
@@ -246,6 +247,12 @@ function matchDynamicPagePattern(urlPath: string, patternPath: string): string |
 }
 
 /**
+ * The locale scaffold, loaded once per request: the page data, its metadata
+ * and the document head each load the locale's translations.
+ */
+const loadLocaleScaffold = cache(getLocaleScaffoldTranslations);
+
+/**
  * Load translations for a locale from the database
  * @param localeCode - The locale code (e.g., "fr", "en")
  * @param isPublished - Whether to fetch published translations
@@ -284,7 +291,7 @@ export async function loadTranslationsForLocale(
     // URL generation. Page content (text, SEO, custom code) and CMS content
     // dominate large multilingual sites, so they are loaded on demand for the
     // rendered page (`ensurePageTranslations`) and items (`ensureCmsTranslations`).
-    const scaffold = await getLocaleScaffoldTranslations(locale.id, isPublished, tenantId);
+    const scaffold = await loadLocaleScaffold(locale.id, isPublished, tenantId);
 
     const translationsMap: Record<string, Translation> = {};
     for (const translation of scaffold) {
@@ -1498,15 +1505,60 @@ async function batchResolveReferenceFields(
  * item values so global-source bindings resolve at build time (published/preview SSR).
  */
 async function buildGlobalsMaps(
-  isPublished: boolean
+  isPublished: boolean,
+  tenantId?: string
 ): Promise<[Record<string, string>, Record<string, GlobalFieldMeta>]> {
   try {
-    const globals = await getAllGlobalVariables(isPublished);
+    const globals = await getAllGlobalVariables(isPublished, tenantId);
     return [buildGlobalsValueMap(globals), buildGlobalsMetaMap(globals)];
   } catch (error) {
     console.error('[page-fetcher] Failed to load global variables:', error);
     return [{}, {}];
   }
+}
+
+/** Site-wide global variables prepared for HTML output. */
+export interface HtmlGlobals {
+  data: Record<string, string>;
+  meta: Record<string, GlobalFieldMeta>;
+  timezone: string;
+  /** The global variables themselves, for `{{Globals.Name}}` in custom code. */
+  variables?: GlobalVariable[];
+}
+
+/** Load the global variables and site timezone used by `resolveGlobalVariablesInLayers`. */
+export async function loadHtmlGlobals(isPublished: boolean, tenantId?: string): Promise<HtmlGlobals> {
+  const [variables, timezone] = await Promise.all([
+    getAllGlobalVariables(isPublished, tenantId).catch((error) => {
+      console.error('[page-fetcher] Failed to load global variables:', error);
+      return [] as GlobalVariable[];
+    }),
+    getSettingByKey('timezone', tenantId).catch(() => null),
+  ]);
+  return {
+    data: buildGlobalsValueMap(variables),
+    meta: buildGlobalsMetaMap(variables),
+    timezone: (timezone as string | null) || 'UTC',
+    variables,
+  };
+}
+
+const isGlobalVariableNode = (node: any) => node.attrs?.variable?.data?.source === 'global';
+
+/**
+ * Replace global variable pills in layer text with their values. `layerToHtml`
+ * renders pills as nothing; the live page resolves them in the renderer instead.
+ */
+export function resolveGlobalVariablesInLayers(layers: Layer[], globals: HtmlGlobals): Layer[] {
+  return layers.map((layer) => {
+    const children = layer.children ? resolveGlobalVariablesInLayers(layer.children, globals) : layer.children;
+    const text = layer.variables?.text;
+    if (text?.type === 'dynamic_rich_text' && hasVariableNode(text.data.content, isGlobalVariableNode)) {
+      const content = resolveRichTextVariables(text.data.content, globals.data, undefined, undefined, globals.timezone, globals.meta);
+      return { ...layer, children, variables: { ...layer.variables, text: { ...text, data: { ...text.data, content } } } };
+    }
+    return children === layer.children ? layer : { ...layer, children };
+  });
 }
 
 async function injectCollectionData(
