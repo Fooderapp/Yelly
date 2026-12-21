@@ -874,6 +874,7 @@ describe('custom domains', () => {
     const { SETTINGS_NAV_ITEMS } = await import('./settings-nav-items');
     assert.deepEqual(SETTINGS_NAV_ITEMS.slice(0, 2).map((i) => i.id), ['general', 'domains']);
     assert.ok(SETTINGS_NAV_ITEMS.some((i) => i.id === 'users'));
+    assert.ok(!SETTINGS_NAV_ITEMS.some((i) => i.id === 'updates'));
   });
 });
 
@@ -1046,5 +1047,20 @@ describe('comment AI runner helpers', () => {
     assert.equal(replyFromAgentText('  '), 'Done.');
     assert.equal(replyFromAgentText('a\n\n\n\nb'), 'a\n\nb');
     assert.ok(replyFromAgentText('x'.repeat(3000)).length <= 1501);
+  });
+});
+
+describe('update notice', () => {
+  it('is never shown to someone who is not a platform admin', async () => {
+    const realFetch = globalThis.fetch;
+    let called = false;
+    globalThis.fetch = (async () => { called = true; throw new Error('no network'); }) as typeof fetch;
+    try {
+      const { checkForUpdates } = await import('./check-updates');
+      assert.deepEqual(await checkForUpdates('1.0.0'), { available: false, currentVersion: '1.0.0' });
+      assert.equal(called, false);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

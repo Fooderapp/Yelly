@@ -30,6 +30,9 @@
       "@supabase/ssr": [
         "./tenancy/supabase-ssr"
       ],
+      "@/lib/updates/check-updates": [
+        "./tenancy/check-updates"
+      ],
       "@/lib/settings-nav-items": [
         "./tenancy/settings-nav-items"
       ],
