@@ -136,6 +136,31 @@ engine accepts our writer through one small option (`exportSite(jobId,
 publishes again. Setup: `cloudflare/sites-worker/README.md`.
 
 
+### Forms on published sites
+
+Published pages are static, so publishing adds a small script to every page
+with a form (`forms/runtime.ts`). It posts to `/ycode/api/site-forms` on the
+builder. That route is public: it takes the site from the browser's Origin
+header (free address or connected domain, active sites only), never from the
+body, and then runs in that site's tenant. Sites published before this change
+need one more Publish.
+
+- **Spam:** upstream's honeypot, per-IP limit and size caps (Settings →
+  Security), plus 1,000 messages per site in 24 hours.
+- **Email** (`forms/notify.ts`): to the address set on the form, otherwise to
+  the site's owners. Sent through the site's own SMTP settings when it has
+  them, otherwise through Yelly's sender, at most 100 a day per site. Messages
+  are always saved under Forms, emailed or not.
+
+| Variable | Value |
+| --- | --- |
+| `YELLY_SMTP_HOST` | e.g. `smtp.resend.com` |
+| `YELLY_SMTP_PORT` | optional, default `465` |
+| `YELLY_SMTP_USER` | e.g. `resend` |
+| `YELLY_SMTP_PASSWORD` | the provider's API key |
+| `YELLY_MAIL_FROM` | e.g. `Yelly <ertesites@yelly.hu>`; the domain must be verified at the provider |
+| `YELLY_APP_URL` | optional: the builder's address; by default the one Publish was pressed on |
+
 ### Custom domains
 
 Settings → **Domains** (`tenancy/ui/DomainsSettings.tsx`, added to upstream's

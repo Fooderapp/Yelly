@@ -89,8 +89,8 @@ export function prepareTenancy(request: NextRequest): NextResponse | null {
 
 /**
  * Upstream treats these as public because published Ycode pages call them.
- * Our published sites are static and use the PHP mini API on their own
- * hosting, so here they are only used from the builder's preview and need
+ * Our published sites are static and send forms to /ycode/api/site-forms
+ * instead, so here they are only used from the builder's preview and need
  * the signed-in user's tenant.
  */
 export function needsTenantSession(request: NextRequest): boolean {

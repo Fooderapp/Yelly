@@ -18,6 +18,7 @@ const PUBLIC_API_PREFIXES = [
   '/ycode/api/auth/',     // Auth callbacks and session checks
   '/ycode/api/v1/',       // Public API — has own API key auth
   '/ycode/api/platform/', // Yelly tenant management — has own secret auth
+  '/ycode/api/site-forms', // Yelly: form messages from published sites, site taken from Origin
 ];
 
 /**

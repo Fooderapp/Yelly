@@ -47,6 +47,7 @@ import { buildPaginationLinkAttrs, collectPaginationMeta, resolveCurrentPage } f
 import { formatFieldValue, resolveFieldFromSources } from '@/lib/cms-variables-utils';
 import { buildLayerTranslationKey, getTranslationByKey, hasValidTranslationValue, getTranslationValue, injectTranslatedText, applyCmsTranslations, translateInstanceOverrides } from '@/lib/localisation-utils';
 import { formatDateFieldsInItemValues } from '@/lib/date-format-utils';
+import { getFormSubmissionId } from '@/lib/form-notification-utils';
 import { getSettingByKey } from '@/lib/repositories/settingsRepository';
 import { getAllGlobalVariables } from '@/lib/repositories/globalVariableRepository';
 import { parseMultiAssetFieldValue, buildAssetVirtualValues } from '@/lib/multi-asset-utils';
@@ -5636,6 +5637,36 @@ export function layerToHtml(
 
   if (layer.name === 'option' && layer.settings?.isPlaceholder) {
     attrs.push('selected');
+  }
+
+  // Yelly: what the form script on published static pages needs (tenancy/forms/runtime.ts)
+  if (pageLinkContext?.isStaticExport && ['input', 'textarea', 'select'].includes(tag) && !layer.attributes?.name) {
+    // Same fallback as LayerRendererPublic, so messages carry the field's own name
+    attrs.push(`name="${escapeHtml(layer.settings?.id || layer.id)}"`);
+  }
+  if (layer.alertType && pageLinkContext?.isStaticExport) {
+    attrs.push(`data-alert-type="${escapeHtml(layer.alertType)}"`);
+  }
+  if (tag === 'form' && pageLinkContext?.isStaticExport) {
+    const formSettings = layer.settings?.form;
+    const redirect = formSettings?.success_action === 'redirect' && formSettings.redirect_url
+      ? generateLinkHref(formSettings.redirect_url, {
+        pages,
+        folders,
+        collectionItemSlugs,
+        isPreview: pageLinkContext.isPreview,
+        locale,
+        translations,
+        getAsset: makeAssetMapResolver(assetMap),
+        anchorMap,
+      })
+      : null;
+    attrs.push(`data-yelly-form="${escapeHtml(JSON.stringify({
+      id: getFormSubmissionId(layer.settings?.id),
+      page: pageLinkContext.currentPageId,
+      ...(formSettings?.form_type === 'password_protected' ? { password: true } : {}),
+      ...(redirect ? { redirect } : {}),
+    }))}"`);
   }
 
   // Pagination count/info layers: expose the (translated) template so the

@@ -7,9 +7,12 @@
 
 import { randomUUID } from 'crypto';
 
+import { headers } from 'next/headers';
+
 import { exportSite } from '@/lib/apps/static-export';
 import type { ExportJob } from '@/lib/apps/static-export/types';
 
+import { resolveAppOrigin, withFormRuntime } from '../forms/runtime';
 import { getPlatformSupabaseAdmin, getTenantSupabaseAdmin, runWithTenantId } from '../supabase-server';
 import { isTenantId } from '../tenant-id';
 import { createR2SiteWriter, defaultSiteHost, getHostingConfig, mapHost } from './r2';
@@ -41,6 +44,16 @@ export async function getSiteInfo(tenantId: string): Promise<SiteInfo> {
   };
 }
 
+/** The address Publish was requested on, or null outside a request. */
+async function requestHost(): Promise<string | null> {
+  try {
+    const h = await headers();
+    return h.get('x-forwarded-host') ?? h.get('host');
+  } catch {
+    return null;
+  }
+}
+
 /** Export every published page of the tenant to its hosting folder. */
 export async function publishTenantSite(tenantId: string, jobId: string = randomUUID()): Promise<ExportJob> {
   const config = getHostingConfig();
@@ -50,8 +63,15 @@ export async function publishTenantSite(tenantId: string, jobId: string = random
   const tenant = await readTenant(tenantId);
   if (!tenant) throw new Error('Tenant not found');
 
+  // Pages with a form get the script that sends it to this builder.
+  const appOrigin = resolveAppOrigin(await requestHost());
+  const writer = createR2SiteWriter(config, tenantId);
+  if (!appOrigin) console.warn('[yelly hosting] no builder address known: forms on the site will not work (set YELLY_APP_URL)');
+
   const job = await runWithTenantId(tenantId, () =>
-    exportSite(jobId, { writers: [createR2SiteWriter(config, tenantId)] }),
+    exportSite(jobId, {
+      writers: [{ ...writer, flush: (files) => writer.flush(appOrigin ? withFormRuntime(files, appOrigin) : files) }],
+    }),
   );
 
   if (job.status === 'completed') {

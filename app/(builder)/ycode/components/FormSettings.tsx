@@ -223,13 +223,8 @@ export default function FormSettings({ layer, onLayerUpdate }: FormSettingsProps
       isOpen={emailOpen}
       onToggle={() => setEmailOpen(!emailOpen)}
     >
-      {!isSmtpEnabled && isSmtpEnabled !== null && (
-        <div className="text-xs text-muted-foreground text-center py-4">
-          Configure <Link href="/ycode/settings/email" className="underline hover:text-foreground">Email in Settings</Link> to use email notifications.
-        </div>
-      )}
-
-      {isSmtpEnabled && (
+      {/* Yelly: published sites email the owner without SMTP setup (tenancy/forms/notify.ts) */}
+      {isSmtpEnabled !== null && (
         <>
           <div className="grid grid-cols-3">
             <Label variant="muted">Send to</Label>
@@ -258,6 +253,12 @@ export default function FormSettings({ layer, onLayerUpdate }: FormSettingsProps
               </div>
             </div>
           )}
+          <div className="text-xs text-muted-foreground leading-relaxed">
+            Leave empty to notify the site owner.
+            {!isSmtpEnabled && (
+              <> To send from your own address, set up <Link href="/ycode/settings/email" className="underline hover:text-foreground">Email in Settings</Link>.</>
+            )}
+          </div>
         </>
       )}
     </SettingsPanel>
