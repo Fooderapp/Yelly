@@ -1064,3 +1064,119 @@ describe('update notice', () => {
     }
   });
 });
+
+describe('sites of a person without an agency', () => {
+  const C = 'cccccccc-0000-4000-8000-000000000003';
+  const D = 'dddddddd-0000-4000-8000-000000000004';
+  const USER = 'eeeeeeee-0000-4000-8000-000000000005';
+  type Row = { id: string; slug: string; name: string; status: string; agency_id: string | null; settings: object };
+  const row = (id: string, extra: Partial<Row> = {}): Row => ({ id, slug: id.slice(0, 4), name: id.slice(0, 4), status: 'active', agency_id: null, settings: {}, ...extra });
+
+  /** The few Supabase calls sites.ts makes, over plain arrays. */
+  function fake(meta: Record<string, unknown>, tenants: Row[], opts: { failUserUpdate?: boolean; agency?: object } = {}) {
+    const user = { id: USER, email: 'anna@example.hu', app_metadata: meta };
+    const from = (table: string) => {
+      let rows: Array<Record<string, unknown>> = table === 'tenants' ? tenants as never : opts.agency ? [opts.agency as never] : [];
+      let patch: object | null = null;
+      let remove = false;
+      const q: Record<string, unknown> = {
+        select: () => q, order: () => q, neq: () => q,
+        or: (f: string) => { rows = rows.filter((r) => f.includes(String(r.id)) || (r.agency_id && f.includes(String(r.agency_id)))); return q; },
+        in: (k: string, v: unknown[]) => { rows = rows.filter((r) => v.includes(r[k])); return q; },
+        eq: (k: string, v: unknown) => { rows = rows.filter((r) => r[k] === v); return q; },
+        update: (p: object) => { patch = p; return q; },
+        delete: () => { remove = true; return q; },
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (done: (r: unknown) => unknown) => {
+          if (patch) rows.forEach((r) => Object.assign(r, patch));
+          if (remove) rows.forEach((r) => tenants.splice(tenants.indexOf(r as never), 1));
+          return Promise.resolve({ data: rows, count: rows.length, error: null }).then(done);
+        },
+      };
+      return q;
+    };
+    const client = {
+      from,
+      rpc: async (_: string, args: { p_slug: string; p_name: string }) => {
+        tenants.push(row(D, { slug: args.p_slug, name: args.p_name }));
+        return { data: D, error: null };
+      },
+      auth: { admin: {
+        getUserById: async () => ({ data: { user }, error: null }),
+        listUsers: async () => ({ data: { users: [user] }, error: null }),
+        updateUserById: async (_: string, a: { app_metadata: object }) => {
+          if (opts.failUserUpdate) return { error: { message: 'auth is down' } };
+          user.app_metadata = { ...user.app_metadata, ...a.app_metadata };
+          return { error: null };
+        },
+      } },
+    };
+    return { client: client as never, user, tenants };
+  }
+
+  it('creates a second site, owned by the person and opened', async () => {
+    const { createSite, listSites } = await import('./sites');
+    const f = fake({ tenant_id: A, role: 'owner' }, [row(A)]);
+    const site = await createSite(USER, { name: 'Kovács Pékség' }, f.client);
+    assert.equal(site.slug, 'kovacs-pekseg');
+    assert.equal(site.agency_id, null);
+    assert.deepEqual(f.user.app_metadata, { tenant_id: D, role: 'owner', sites: { [A]: 'owner', [D]: 'owner' } });
+    const { account, agency, sites } = await listSites(USER, f.client);
+    assert.equal(agency, null);
+    assert.equal(sites.length, 2);
+    assert.deepEqual(account, { site_count: 2, site_limit: 3, can_create: true, blocked: null });
+  });
+
+  it('stops at the limit, and a raised limit lifts it', async () => {
+    const { createSite, setAccountSiteLimit } = await import('./sites');
+    const f = fake({ tenant_id: A, role: 'owner', sites: { [A]: 'owner', [B]: 'owner', [C]: 'owner' } }, [row(A), row(B), row(C)]);
+    await assert.rejects(createSite(USER, { name: 'Fourth' }, f.client), { status: 402 });
+    assert.equal(f.tenants.length, 3);
+    await setAccountSiteLimit(USER, 4, f.client);
+    assert.equal(f.user.app_metadata.tenant_id, A);
+    await createSite(USER, { name: 'Fourth' }, f.client);
+    assert.equal(f.tenants.length, 4);
+    for (const bad of [-1, 1.5, '4', null, 1001]) await assert.rejects(setAccountSiteLimit(USER, bad, f.client));
+  });
+
+  it('counts only owned sites outside an agency', async () => {
+    const { accountPlan } = await import('./memberships');
+    const meta = { sites: { [A]: 'owner', [B]: 'editor', [C]: 'owner' } };
+    assert.equal(accountPlan(meta, [row(A), row(B), row(C, { agency_id: D })])?.site_count, 1);
+    assert.equal(accountPlan({ ...meta, agency_id: D, agency_role: 'member' }, []), null);
+  });
+
+  it('refuses uninvited accounts, owners of a suspended site and agency members', async () => {
+    const { createSite } = await import('./sites');
+    const refused = async (f: ReturnType<typeof fake>) => {
+      const before = f.tenants.length;
+      await assert.rejects(createSite(USER, { name: 'X site' }, f.client), { status: 403 });
+      assert.equal(f.tenants.length, before);
+    };
+    await refused(fake({}, []));
+    await refused(fake({ tenant_id: A, role: 'owner' }, [row(A, { status: 'suspended' })]));
+    await refused(fake({ agency_id: B, agency_role: 'member' }, []));
+  });
+
+  it('still puts an agency owner’s site in the agency, within its limit', async () => {
+    const { createSite } = await import('./sites');
+    const agency = { id: B, name: 'Pixel', status: 'active', site_limit: 1 };
+    const f = fake({ agency_id: B, agency_role: 'owner' }, [], { agency });
+    assert.equal((await createSite(USER, { name: 'Client' }, f.client)).agency_id, B);
+    assert.equal(f.tenants[0].agency_id, B);
+    await assert.rejects(createSite(USER, { name: 'Another' }, f.client), { status: 402 });
+  });
+
+  it('takes the new site back when the account can’t be linked', async () => {
+    const { createSite } = await import('./sites');
+    const f = fake({ tenant_id: A, role: 'owner' }, [row(A)], { failUserUpdate: true });
+    await assert.rejects(createSite(USER, { name: 'Lost' }, f.client), /auth is down/);
+    assert.deepEqual(f.tenants.map((t) => t.id), [A]);
+  });
+
+  it('lists accounts with their limits for the console', async () => {
+    const { listAccounts } = await import('./sites');
+    const f = fake({ tenant_id: A, role: 'owner', site_limit: 0 }, [row(A)]);
+    assert.deepEqual(await listAccounts(f.client), [{ id: USER, email: 'anna@example.hu', site_count: 1, site_limit: 0, can_create: false, blocked: 'limit' }]);
+  });
+});

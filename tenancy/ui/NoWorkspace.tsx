@@ -7,11 +7,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { createBrowserClient } from '@/lib/supabase-browser';
 
 import NewSiteDialog from './sites/NewSiteDialog';
-import { openSite, useSites } from './sites/use-sites';
+import { blockedText, openSite, useSites } from './sites/use-sites';
 
 /**
  * Shown to a signed-in user without an active site: pick one of their sites,
- * create the first client site (agency owners and admins), or sign out.
+ * create one (within the agency's or their account's limit), or sign out.
  */
 export default function NoWorkspace() {
   const { data, error } = useSites();
@@ -40,18 +40,22 @@ export default function NoWorkspace() {
 
   const sites = data?.sites.filter((s) => s.status === 'active') ?? [];
   const agency = data?.agency;
+  const account = data?.account;
+  const plan = agency ?? account;
 
   return (
     <div className="dark min-h-screen flex items-center justify-center bg-background p-6 text-foreground">
       <div className="w-full max-w-sm flex flex-col gap-5">
         {!data && !error && <Spinner />}
 
-        {data && (sites.length > 0 || agency) ? (
+        {data && (sites.length > 0 || agency || (account && account.blocked !== 'not_invited')) ? (
           <>
             <div className="flex flex-col gap-1">
               <h1 className="text-sm font-medium">{agency ? agency.name : 'Your sites'}</h1>
               <p className="text-xs text-muted-foreground">
-                {sites.length ? 'Choose a site to open.' : 'Create your first client site to get started.'}
+                {sites.length ? 'Choose a site to open.'
+                  : agency ? 'Create your first client site to get started.'
+                    : account?.can_create ? 'Create a site to get started.' : 'You have no site to open.'}
               </p>
             </div>
             {sites.length > 0 && (
@@ -74,14 +78,17 @@ export default function NoWorkspace() {
                 ))}
               </div>
             )}
-            {agency?.can_create && (
-              <Button onClick={() => setCreating(true)}>New client site</Button>
+            {plan?.can_create && (
+              <Button onClick={() => setCreating(true)}>{agency ? 'New client site' : 'New site'}</Button>
+            )}
+            {account && !account.can_create && (
+              <p className="text-xs text-muted-foreground">{blockedText(account)}</p>
             )}
             {openError && <p className="text-xs text-destructive">{openError}</p>}
-            {agency && (
+            {plan && (
               <NewSiteDialog
                 open={creating} onOpenChange={setCreating}
-                remaining={agency.site_limit - (agency.site_count ?? 0)}
+                remaining={plan.site_limit - (plan.site_count ?? 0)} client={!!agency}
               />
             )}
           </>

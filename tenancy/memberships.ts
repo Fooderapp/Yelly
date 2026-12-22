@@ -7,6 +7,8 @@
  *   sites        { [tenantId]: role }: every site the user is a member of
  *   agency_id    the agency the user works for, if any: its staff reach
  *   agency_role  every site of the agency without being listed in `sites`
+ *   site_limit   how many sites of their own the person may have, when the
+ *                platform console changed it from DEFAULT_SITE_LIMIT
  *
  * Accounts from before agencies have only tenant_id + role; they read as a
  * single membership. These helpers are pure so they can be tested; the
@@ -52,6 +54,42 @@ export function agencyOf(meta: Meta | null | undefined): { agencyId: string; rol
 /** The site role agency staff get on the agency's sites. */
 export function agencySiteRole(role: AgencyRole): UserRole {
   return role === 'owner' ? 'owner' : role === 'admin' ? 'admin' : 'designer';
+}
+
+/** Sites a person may own without an agency, unless the platform console says otherwise. */
+export const DEFAULT_SITE_LIMIT = 3;
+
+export const isSiteLimit = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1000;
+
+export interface AccountPlan {
+  site_count: number;
+  site_limit: number;
+  can_create: boolean;
+  /** Why no site can be created, when `can_create` is false. */
+  blocked: 'limit' | 'suspended' | 'not_invited' | null;
+}
+
+/**
+ * The plan of someone who is not in an agency (null for agency staff, whose
+ * sites count toward the agency). Only sites they own outside an agency
+ * count. Creating is refused to
+ *   - accounts nobody invited: a bare sign-up has no site and no limit set
+ *   - owners of a suspended site, or a suspension could be walked around
+ */
+export function accountPlan(
+  meta: Meta | null | undefined,
+  tenants: Array<{ id: string; status: string; agency_id: string | null }>,
+): AccountPlan | null {
+  if (agencyOf(meta)) return null;
+  const roles = siteRoles(meta);
+  const own = tenants.filter((t) => roles[t.id] === 'owner' && !t.agency_id);
+  const custom = isSiteLimit(meta?.site_limit) ? meta.site_limit : null;
+  const limit = custom ?? DEFAULT_SITE_LIMIT;
+  const blocked = own.some((t) => t.status !== 'active') ? 'suspended'
+    : custom === null && Object.keys(roles).length === 0 ? 'not_invited'
+      : own.length >= limit ? 'limit' : null;
+  return { site_count: own.length, site_limit: limit, can_create: blocked === null, blocked };
 }
 
 /** Add or change a membership. The first site becomes the active one. */

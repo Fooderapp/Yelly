@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { createBrowserClient } from '@/lib/supabase-browser';
 
+import type { AccountPlan } from '../../memberships';
 import type { SitesOverview } from '../../sites';
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -32,6 +33,17 @@ async function refreshAndReload() {
   const client = await createBrowserClient();
   await client?.auth.refreshSession().catch(() => {});
   window.location.href = '/ycode';
+}
+
+/** Why the person can't create another site. */
+export function blockedText(plan: AccountPlan): string {
+  if (plan.blocked === 'suspended') return 'One of your sites is suspended. Contact Yelly to add new sites.';
+  if (plan.blocked === 'limit') {
+    return plan.site_limit === 0
+      ? 'Your account can’t create sites of its own. Contact Yelly to add one.'
+      : `You are using all ${plan.site_limit} sites of your account. Contact Yelly to add more.`;
+  }
+  return 'Your account needs an invitation to create a site.';
 }
 
 export function useSites(enabled = true) {

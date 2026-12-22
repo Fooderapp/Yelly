@@ -4,8 +4,8 @@
  * A site is a tenant: its own isolated workspace. An agency groups sites;
  * its staff (agency_id in app_metadata) can open all of them, and its owner
  * and admins create new client sites up to the agency's site limit. Anyone
- * else reaches a site by being a member of it (invited from that site's
- * Users settings). Switching sites makes another site the account's active
+ * else creates sites of their own up to their account's limit, and reaches
+ * other sites by being invited from their Users settings. Switching sites makes another site the account's active
  * tenant, which everything else (RLS, headers, realtime) already keys on.
  */
 
@@ -14,7 +14,7 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import type { UserRole } from '@/lib/roles';
 
 import {
-  activate, agencyOf, agencySiteRole, siteRoles, withMembership, type AgencyRole,
+  accountPlan, activate, agencyOf, agencySiteRole, isSiteLimit, siteRoles, withMembership, type AccountPlan, type AgencyRole,
 } from './memberships';
 import { PlatformError } from './platform';
 import { getPlatformSupabaseAdmin } from './supabase-server';
@@ -45,6 +45,8 @@ export interface Agency {
 export interface SitesOverview {
   sites: SiteSummary[];
   agency: (Agency & { role: AgencyRole; can_create: boolean }) | null;
+  /** The person's own plan; null for agency staff. */
+  account: AccountPlan | null;
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
@@ -74,8 +76,8 @@ export function slugify(name: string): string {
 
 // ------------------------------------------------------------------ users
 
-export async function listSites(userId: string): Promise<SitesOverview> {
-  const client = await db();
+export async function listSites(userId: string, client?: SupabaseClient): Promise<SitesOverview> {
+  client ??= await db();
   const user = await freshUser(client, userId);
   const meta = user.app_metadata;
   const roles = siteRoles(meta);
@@ -119,7 +121,7 @@ export async function listSites(userId: string): Promise<SitesOverview> {
     agency.site_count = count;
     agency.can_create = agency.status === 'active' && agency.role !== 'member' && count < agency.site_limit;
   }
-  return { sites, agency };
+  return { sites, agency, account: accountPlan(meta, rows) };
 }
 
 /** The role the user has on a site, or null if they can't open it. */
@@ -148,12 +150,9 @@ export async function switchSite(userId: string, tenantId: string): Promise<void
   if (error) throw new PlatformError(error.message, 500);
 }
 
-/** A new client site in the user's agency, opened right away. */
-export async function createAgencySite(userId: string, input: { name: string; slug?: string; siteUrl?: string }): Promise<SiteSummary> {
-  const client = await db();
-  const user = await freshUser(client, userId);
-  const agencyLink = agencyOf(user.app_metadata);
-  if (!agencyLink || agencyLink.role === 'member') {
+/** Refuse unless the agency may have one more site; returns its id. */
+async function agencyForNewSite(client: SupabaseClient, agencyLink: { agencyId: string; role: AgencyRole }): Promise<string> {
+  if (agencyLink.role === 'member') {
     throw new PlatformError('Only agency owners and admins can create sites', 403);
   }
   const { data: agency } = await client.from('agencies').select(AGENCY_COLUMNS).eq('id', agencyLink.agencyId).maybeSingle();
@@ -162,6 +161,42 @@ export async function createAgencySite(userId: string, input: { name: string; sl
   if ((count ?? 0) >= agency.site_limit) {
     throw new PlatformError(`Your plan includes ${agency.site_limit} sites. Remove one or upgrade to add more.`, 402);
   }
+  return agency.id;
+}
+
+/** Refuse unless the person may have one more site of their own. */
+async function checkAccountPlan(client: SupabaseClient, user: User): Promise<void> {
+  const ids = Object.keys(siteRoles(user.app_metadata));
+  let rows: Array<{ id: string; status: string; agency_id: string | null }> = [];
+  if (ids.length) {
+    const { data, error } = await client.from('tenants').select('id, status, agency_id').in('id', ids);
+    if (error) throw new PlatformError(error.message, 500);
+    rows = data ?? [];
+  }
+  const plan = accountPlan(user.app_metadata, rows);
+  if (plan?.blocked === 'suspended') {
+    throw new PlatformError('One of your sites is suspended. Contact Yelly to add new sites.', 403);
+  }
+  if (plan?.blocked === 'not_invited') throw new PlatformError('Your account needs an invitation first', 403);
+  if (plan?.blocked === 'limit') {
+    throw new PlatformError(`You are using all ${plan.site_limit} sites of your account. Contact Yelly to add more.`, 402);
+  }
+}
+
+/**
+ * A new site, opened right away: in the agency for its owners and admins,
+ * otherwise the person's own, within their account's limit.
+ */
+export async function createSite(
+  userId: string,
+  input: { name: string; slug?: string; siteUrl?: string },
+  client?: SupabaseClient,
+): Promise<SiteSummary> {
+  client ??= await db();
+  const user = await freshUser(client, userId);
+  const agencyLink = agencyOf(user.app_metadata);
+  const agencyId = agencyLink ? await agencyForNewSite(client, agencyLink) : null;
+  if (!agencyLink) await checkAccountPlan(client, user);
 
   const name = input.name?.trim();
   if (!name) throw new PlatformError('Give the site a name');
@@ -180,14 +215,19 @@ export async function createAgencySite(userId: string, input: { name: string; sl
   if (!tenantId) throw new PlatformError('Could not pick a free address, try another name', 409);
 
   const settings = input.siteUrl ? { site_url: input.siteUrl } : {};
-  await client.from('tenants').update({ agency_id: agency.id, settings }).eq('id', tenantId);
+  const { error: updateError } = await client.from('tenants').update({ agency_id: agencyId, settings }).eq('id', tenantId);
 
   // The creator becomes the site's owner, and the new site opens.
   const meta = activate(withMembership(user.app_metadata, tenantId, 'owner'), tenantId, 'owner');
-  await client.auth.admin.updateUserById(userId, { app_metadata: meta });
+  const failed = updateError ?? (await client.auth.admin.updateUserById(userId, { app_metadata: meta })).error;
+  if (failed) {
+    // Nobody could open it: take the new, empty site back.
+    await client.from('tenants').delete().eq('id', tenantId);
+    throw new PlatformError(failed.message, 500);
+  }
 
   return {
-    id: tenantId, slug, name, status: 'active', agency_id: agency.id,
+    id: tenantId, slug, name, status: 'active', agency_id: agencyId,
     site_url: input.siteUrl ?? null, role: 'owner', active: true,
   };
 }
@@ -284,5 +324,34 @@ export async function updateAgency(input: { id: string; name?: string; siteLimit
 export async function setSiteAgency(tenantId: string, agencyId: string | null): Promise<void> {
   if (!isTenantId(tenantId) || (agencyId !== null && !isTenantId(agencyId))) throw new PlatformError('Unknown site or agency', 404);
   const { error } = await (await db()).from('tenants').update({ agency_id: agencyId }).eq('id', tenantId).neq('slug', 'template');
+  if (error) throw new PlatformError(error.message, 500);
+}
+
+export interface AccountRow extends AccountPlan {
+  id: string;
+  email: string;
+}
+
+/** Everyone outside an agency, with how many sites they own and may own. */
+export async function listAccounts(client?: SupabaseClient): Promise<AccountRow[]> {
+  client ??= await db();
+  const { data: tenants, error } = await client.from('tenants').select('id, status, agency_id');
+  if (error) throw new PlatformError(error.message, 500);
+  const { data: users, error: usersError } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  if (usersError) throw new PlatformError(usersError.message, 500);
+  return users.users
+    .flatMap((u) => {
+      const plan = accountPlan(u.app_metadata, tenants ?? []);
+      return plan && u.email ? [{ id: u.id, email: u.email, ...plan }] : [];
+    })
+    .sort((a, b) => a.email.localeCompare(b.email));
+}
+
+/** Change how many sites a person may own. Supabase merges app_metadata, so only this key changes. */
+export async function setAccountSiteLimit(userId: string, siteLimit: unknown, client?: SupabaseClient): Promise<void> {
+  if (!isTenantId(userId)) throw new PlatformError('Unknown account', 404);
+  if (!isSiteLimit(siteLimit)) throw new PlatformError('siteLimit must be a whole number from 0 to 1000');
+  client ??= await db();
+  const { error } = await client.auth.admin.updateUserById(userId, { app_metadata: { site_limit: siteLimit } });
   if (error) throw new PlatformError(error.message, 500);
 }

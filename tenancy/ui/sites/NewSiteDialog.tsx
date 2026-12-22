@@ -9,12 +9,14 @@ import { Spinner } from '@/components/ui/spinner';
 
 import { createSite } from './use-sites';
 
-/** A new client site in the agency; it opens when created. */
-export default function NewSiteDialog({ open, onOpenChange, remaining }: {
+/** A new site, in the agency or the person's own; it opens when created. */
+export default function NewSiteDialog({ open, onOpenChange, remaining, client }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Sites left on the agency's plan. */
+  /** Sites left on the agency's or the account's plan. */
   remaining?: number;
+  /** A client site of an agency (changes the wording). */
+  client?: boolean;
 }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,7 +38,7 @@ export default function NewSiteDialog({ open, onOpenChange, remaining }: {
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent width="360px" className="gap-0">
         <DialogHeader>
-          <DialogTitle>New client site</DialogTitle>
+          <DialogTitle>{client ? 'New client site' : 'New site'}</DialogTitle>
           <DialogDescription>
             A separate site with its own pages, CMS, assets and members.
             {remaining !== undefined && ` ${remaining} left on your plan.`}
@@ -47,7 +49,7 @@ export default function NewSiteDialog({ open, onOpenChange, remaining }: {
             autoFocus value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-            placeholder="Client or site name, e.g. Kovács Bakery"
+            placeholder={client ? 'Client or site name, e.g. Kovács Bakery' : 'Site name, e.g. Kovács Bakery'}
             autoComplete="off"
           />
           {error && <p className="text-xs text-destructive">{error}</p>}

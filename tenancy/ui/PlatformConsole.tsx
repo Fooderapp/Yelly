@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 
+import AccountsSection from './AccountsSection';
 import AgenciesSection, { type AgencyRow, loadAgencies } from './AgenciesSection';
 import FilesMigrationSection from './FilesMigrationSection';
 
@@ -216,6 +217,8 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
         </section>
 
         <AgenciesSection agencies={agencies} onChange={load} />
+
+        <AccountsSection tenants={tenants} />
 
         <FilesMigrationSection tenants={tenants} />
 

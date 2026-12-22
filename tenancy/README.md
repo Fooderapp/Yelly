@@ -54,7 +54,11 @@ Switching (`POST /ycode/api/sites/switch`, the site switcher in the header)
 checks access, makes the site active, then the browser refreshes its session
 and reloads. Agency owners and admins create client sites from the switcher
 up to the agency's `site_limit` (`POST /ycode/api/sites`); the creator
-becomes the site's owner. A user without an active site lands on
+becomes the site's owner. Everyone else creates sites of their own there, up
+to their account's limit: `site_limit` in `app_metadata`, 3 when not set
+(`accountPlan()` in `memberships.ts`). Only sites they own outside an agency
+count. An account that nobody invited, or that owns a suspended site, cannot
+create any. A user without an active site lands on
 `/no-workspace`, which lists their sites or offers to create the first one.
 
 Member management in a site's Users settings only ever touches that site's
@@ -65,7 +69,9 @@ staff who are not explicit members are not listed, so a client cannot
 remove them.
 
 The platform console creates agencies (name, owner email, site limit),
-changes limits, suspends agencies and moves sites into an agency.
+changes limits, suspends agencies and moves sites into an agency. Its
+"Felhasználók" section sets the site limit of a single account
+(`/ycode/api/platform/accounts`).
 
 ## AI connector across sites and in-chat views
 

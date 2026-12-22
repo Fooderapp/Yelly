@@ -3,8 +3,8 @@
 /**
  * The site switcher in the editor header: the current site's name; the menu
  * lists every site this account can open (its own memberships and, for
- * agency staff, all of the agency's client sites) and creates new ones.
- * Hidden for accounts with only one site and no agency.
+ * agency staff, all of the agency's client sites) and creates new ones, or
+ * says why it can't.
  */
 
 import { useEffect, useState } from 'react';
@@ -17,7 +17,7 @@ import Icon from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
 
 import NewSiteDialog from './NewSiteDialog';
-import { openSite, useSites } from './use-sites';
+import { blockedText, openSite, useSites } from './use-sites';
 
 export default function SiteSwitcher() {
   const { data } = useSites();
@@ -46,8 +46,8 @@ export default function SiteSwitcher() {
   }, [data]);
 
   if (!data) return null;
-  const { sites, agency } = data;
-  if (sites.length <= 1 && !agency) return null;
+  const { sites, agency, account } = data;
+  const plan = agency ?? account;
   const current = sites.find((s) => s.active);
 
   const open = async (id: string) => {
@@ -81,6 +81,12 @@ export default function SiteSwitcher() {
               <span className="shrink-0">{agency.site_count}/{agency.site_limit} sites</span>
             </DropdownMenuLabel>
           )}
+          {account && (
+            <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-normal text-muted-foreground">
+              <span className="truncate">Your sites</span>
+              <span className="shrink-0">{account.site_count}/{account.site_limit} sites</span>
+            </DropdownMenuLabel>
+          )}
           {sites.map((site) => (
             <DropdownMenuItem
               key={site.id} disabled={site.status !== 'active'}
@@ -97,11 +103,11 @@ export default function SiteSwitcher() {
               {site.status !== 'active' && <span className="text-[10px] text-muted-foreground">Suspended</span>}
             </DropdownMenuItem>
           ))}
-          {agency?.can_create && (
+          {plan?.can_create && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setCreating(true)}>
-                <Icon name="plus" /> New client site
+                <Icon name="plus" /> {agency ? 'New client site' : 'New site'}
               </DropdownMenuItem>
             </>
           )}
@@ -110,12 +116,15 @@ export default function SiteSwitcher() {
               All {agency.site_limit} sites of your plan are in use.
             </p>
           )}
+          {account && !account.can_create && (
+            <p className="px-2 py-1.5 text-[11px] text-muted-foreground">{blockedText(account)}</p>
+          )}
           {error && <p className="px-2 py-1.5 text-[11px] text-destructive">{error}</p>}
         </DropdownMenuContent>
       </DropdownMenu>
       <NewSiteDialog
         open={creating} onOpenChange={setCreating}
-        remaining={agency ? agency.site_limit - (agency.site_count ?? 0) : undefined}
+        remaining={plan ? plan.site_limit - (plan.site_count ?? 0) : undefined} client={!!agency}
       />
     </>
   );
