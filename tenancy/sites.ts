@@ -17,6 +17,7 @@ import {
   accountPlan, activate, agencyOf, agencySiteRole, isSiteLimit, siteRoles, withMembership, type AccountPlan, type AgencyRole,
 } from './memberships';
 import { PlatformError } from './platform';
+import { changeSiteStatus, type Hosting } from './site-status';
 import { getPlatformSupabaseAdmin } from './supabase-server';
 import { isReservedSlug, isTenantId, tenantIdOfUser } from './tenant-id';
 
@@ -101,7 +102,7 @@ export async function listSites(userId: string, client?: SupabaseClient): Promis
       .neq('slug', 'template')
       .order('name');
     if (error) throw new PlatformError(error.message, 500);
-    rows = data ?? [];
+    rows = (data ?? []).filter((t) => t.status !== 'deleted');
   }
 
   const sites = rows.map((t) => ({
@@ -157,7 +158,7 @@ async function agencyForNewSite(client: SupabaseClient, agencyLink: { agencyId: 
   }
   const { data: agency } = await client.from('agencies').select(AGENCY_COLUMNS).eq('id', agencyLink.agencyId).maybeSingle();
   if (!agency || agency.status !== 'active') throw new PlatformError('Your agency is not active', 403);
-  const { count } = await client.from('tenants').select('id', { count: 'exact', head: true }).eq('agency_id', agency.id);
+  const { count } = await client.from('tenants').select('id', { count: 'exact', head: true }).eq('agency_id', agency.id).neq('status', 'deleted');
   if ((count ?? 0) >= agency.site_limit) {
     throw new PlatformError(`Your plan includes ${agency.site_limit} sites. Remove one or upgrade to add more.`, 402);
   }
@@ -232,13 +233,30 @@ export async function createSite(
   };
 }
 
+/**
+ * Delete a site: off the web and closed for everyone at once. Its content is
+ * kept, so the operator can bring it back. Only its owner (or its agency's)
+ * may, and only by typing the site's name.
+ */
+export async function deleteSite(
+  userId: string, tenantId: string, typedName: string, client?: SupabaseClient, hosting?: Hosting | null,
+): Promise<void> {
+  if (!isTenantId(tenantId)) throw new PlatformError('Unknown site', 404);
+  client ??= await db();
+  const user = await freshUser(client, userId);
+  if (await accessTo(client, user, tenantId) !== 'owner') throw new PlatformError('Only the owner can delete a site', 403);
+  const { data: tenant } = await client.from('tenants').select('name').eq('id', tenantId).maybeSingle();
+  if (!tenant || typedName.trim() !== (tenant.name as string).trim()) throw new PlatformError('Type the site\u2019s name exactly to delete it');
+  await changeSiteStatus(client, tenantId, 'deleted', hosting);
+}
+
 // --------------------------------------------------------------- platform
 
 export async function listAgencies(): Promise<Agency[]> {
   const client = await db();
   const { data, error } = await client.from('agencies').select(AGENCY_COLUMNS).order('created_at');
   if (error) throw new PlatformError(error.message, 500);
-  const { data: tenants } = await client.from('tenants').select('agency_id').not('agency_id', 'is', null);
+  const { data: tenants } = await client.from('tenants').select('agency_id').not('agency_id', 'is', null).neq('status', 'deleted');
   const { data: users } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
   return (data as Agency[]).map((a) => ({
     ...a,

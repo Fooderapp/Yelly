@@ -10,19 +10,23 @@ import { timingSafeEqual } from 'crypto';
 
 import { getPlatformSupabaseAdmin } from './supabase-server';
 import { siteRoles, withMembership } from './memberships';
+import { changeSiteStatus, type SiteStatus } from './site-status';
 import { isReservedSlug } from './tenant-id';
 import { GLOBAL_TABLES } from './tenancy-sql';
+import type { UptimeRow } from './uptime/monitor';
 
 export interface Tenant {
   id: string;
   slug: string;
   name: string;
-  status: 'active' | 'suspended';
+  status: SiteStatus;
   created_at: string;
-  settings: { site_url?: string };
+  settings: { site_url?: string; deleted_at?: string };
   agency_id?: string | null;
   /** Emails of the tenant's owners (filled by listTenants). */
   owners?: string[];
+  /** Last uptime check, once the site has been seen online (filled by listTenants). */
+  uptime?: Pick<UptimeRow, 'up' | 'reason' | 'down_since' | 'checked_at'> | null;
 }
 
 const TENANT_COLUMNS = 'id, slug, name, status, created_at, settings, agency_id';
@@ -83,17 +87,15 @@ export async function listTenants(): Promise<Tenant[]> {
       if (role === 'owner') owners.set(tid, [...(owners.get(tid) ?? []), user.email]);
     }
   }
-  return (data as Tenant[]).map((t) => ({ ...t, owners: owners.get(t.id) ?? [] }));
+  // Empty until the check has run (or its table exists).
+  const { data: checks } = await client.from('yelly_uptime').select('tenant_id, up, reason, down_since, checked_at');
+  const uptime = new Map((checks ?? []).map(({ tenant_id, ...check }) => [tenant_id as string, check]));
+  return (data as Tenant[]).map((t) => ({ ...t, owners: owners.get(t.id) ?? [], uptime: uptime.get(t.id) ?? null }));
 }
 
-export async function setTenantStatus(id: string, status: Tenant['status']): Promise<void> {
-  if (status !== 'active' && status !== 'suspended') throw new PlatformError('Invalid status');
-  const { error } = await (await admin())
-    .from('tenants')
-    .update({ status, updated_at: new Date().toISOString() })
-    .eq('id', id)
-    .neq('slug', 'template');
-  if (error) throw new PlatformError(error.message, 500);
+/** Suspend, delete or re-activate a site; its published pages follow (site-status.ts). */
+export async function setTenantStatus(id: string, status: SiteStatus): Promise<void> {
+  await changeSiteStatus(await admin(), id, status);
 }
 
 /**

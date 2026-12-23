@@ -181,6 +181,28 @@ certificate active, i.e. once its DNS points at us. The main domain becomes
 the site's address (`tenants.settings.site_url`). Setup steps:
 `cloudflare/sites-worker/README.md`.
 
+### Versions, suspension and deletion
+
+- **Versions** (`hosting/versions.ts`): every publish is also kept in R2
+  (`versions/<tenantId>/`, equal files stored once, the last 10). Settings →
+  **Hosting** or the AI (`list_versions`, `restore_version`) puts one live
+  again. Only the live site changes, not the editor's content.
+- **Suspend** (platform console): nobody can open the site, and its addresses
+  answer "unavailable" within about a minute.
+- **Delete** (Settings → Hosting, owner only, by typing the name): the same,
+  plus hidden from its members and not counted toward their limit. Nothing is
+  erased; the console's **Visszaállítás** brings it back. Its address and
+  domains stay reserved. There is no permanent erase yet.
+
+### Uptime check
+
+`GET /api/cron/uptime` (`uptime/monitor.ts`) opens every active site's main
+address and emails `YELLY_PLATFORM_ADMINS` through `YELLY_SMTP_*` after two
+failed runs in a row, and again when the site is back. The sites Worker's cron
+trigger calls it every five minutes; both sides need the same `CRON_SECRET`.
+Setup: `cloudflare/sites-worker/README.md`. It runs on the builder, so it
+cannot report an outage of the builder itself.
+
 ## First deployment
 
 1. Create the Supabase project and connect it through Ycode's setup wizard as
@@ -208,7 +230,7 @@ the site's address (`tenants.settings.site_url`). Setup steps:
 Other platform calls (same header):
 
 - `GET /ycode/api/platform/tenants`: list tenants
-- `PATCH /ycode/api/platform/tenants` `{"id":"…","status":"suspended"}`: suspend or reactivate
+- `PATCH /ycode/api/platform/tenants` `{"id":"…","status":"suspended"}`: `suspended`, `deleted` or `active`
 - `POST /ycode/api/platform/tenancy`: re-apply isolation (see below)
 
 ## Merging a new Ycode release

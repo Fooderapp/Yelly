@@ -25,6 +25,7 @@ export const GLOBAL_TABLES = [
   'tenants',
   'agencies', // groups tenants; read only by the service role
   'yelly_account_tokens', // account-wide AI connector tokens
+  'yelly_uptime', // last uptime check of each site
   'mcp_oauth_clients', // RFC 7591 client registrations are anonymous
 ];
 

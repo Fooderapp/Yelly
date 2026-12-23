@@ -77,3 +77,34 @@ test('the files host serves uploaded files with their cache header, nothing outs
   assert.equal((await worker.fetch(new Request('https://files.yelly.hu/T1/%2e%2e/x'), env)).status, 404);
   assert.equal((await worker.fetch(new Request('https://files.yelly.hu/T1/missing.png'), env)).status, 404);
 });
+
+test('a suspended site answers 503 on every address, without showing its pages', async () => {
+  const env = { SITES: fakeBucket({
+    'hosts/paused.yellysites.hu': JSON.stringify({ suspended: true, site: 'P' }),
+    'sites/P/index.html': 'still stored',
+  }) };
+  for (const path of ['/', '/about']) {
+    const res = await worker.fetch(new Request(`https://paused.yellysites.hu${path}`), env);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await res.text(), /still stored/);
+  }
+});
+
+test('the cron trigger calls the uptime check with the secret, and reports a failure', async () => {
+  const real = globalThis.fetch;
+  const calls = [];
+  let status = 200;
+  globalThis.fetch = async (url, init) => { calls.push([url, init.headers.authorization]); return { status }; };
+  try {
+    await worker.scheduled({}, {});
+    assert.equal(calls.length, 0);
+    const env = { APP_URL: 'https://www.yelly.hu/', CRON_SECRET: 's' };
+    await worker.scheduled({}, env);
+    assert.deepEqual(calls, [['https://www.yelly.hu/api/cron/uptime', 'Bearer s']]);
+    status = 307;
+    await assert.rejects(worker.scheduled({}, env), /307/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

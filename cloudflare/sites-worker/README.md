@@ -65,6 +65,23 @@ at the site. 100 domains are included free; more cost $0.10 a month each.
 6. Redeploy the Worker if `wrangler.toml` still has the old
    `*.yellysites.hu/*` route: the route must be `*/*`.
 
+## Suspended sites and the uptime check
+
+1. **Worker code:** paste the current `dashboard-worker.js` and Deploy.
+   Suspended sites then show "unavailable" (503); an older Worker says "not
+   published yet" (404).
+2. **Secret:** create one with `openssl rand -hex 32`. If Vercel already has a
+   `CRON_SECRET`, use that value instead.
+   - Vercel: add `CRON_SECRET`, then redeploy.
+   - Worker → Settings → Variables and Secrets: `CRON_SECRET` (type Secret,
+     same value) and `APP_URL` (type Text): the builder's final address, e.g.
+     `https://www.yelly.hu`. An address that redirects does not work.
+3. **Schedule:** Worker → Settings → Trigger Events → Add → Cron Triggers:
+   `*/5 * * * *`.
+4. **Email:** alerts need the `YELLY_SMTP_*` variables (`tenancy/README.md`).
+
+The platform console shows when the check last ran.
+
 ## Tests
 
 ```bash

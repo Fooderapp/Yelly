@@ -4,14 +4,24 @@ main = "worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
 
+# Every hostname on the sites zone is a published site: its subdomains and,
+# through Cloudflare for SaaS, customers' own domains (custom hostnames reach
+# the Worker only through a */* route). Replace yellysites.hu with your
+# YELLY_SITES_DOMAIN. (Keep this above the [sections]: in TOML it would
+# otherwise belong to the section before it.)
+routes = [
+  { pattern = "*/*", zone_name = "yellysites.hu" },
+]
+
 [[r2_buckets]]
 binding = "SITES"
 bucket_name = "yelly-sites"
 
-# Every hostname on the sites zone is a published site: its subdomains and,
-# through Cloudflare for SaaS, customers' own domains (custom hostnames reach
-# the Worker only through a */* route). Replace yellysites.hu with your
-# YELLY_SITES_DOMAIN.
-routes = [
-  { pattern = "*/*", zone_name = "yellysites.hu" },
-]
+# Starts the builder's uptime check every five minutes. It also needs the
+# secret: npx wrangler secret put CRON_SECRET (the same value as in Vercel).
+[triggers]
+crons = ["*/5 * * * *"]
+
+# The builder's final address: one that redirects does not work.
+[vars]
+APP_URL = "https://www.yelly.hu"

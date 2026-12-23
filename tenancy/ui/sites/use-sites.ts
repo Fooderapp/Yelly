@@ -7,7 +7,7 @@ import { createBrowserClient } from '@/lib/supabase-browser';
 import type { AccountPlan } from '../../memberships';
 import type { SitesOverview } from '../../sites';
 
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result.error) throw new Error(result.error || 'Something went wrong');
@@ -26,6 +26,12 @@ export async function openSite(tenantId: string): Promise<void> {
 
 export async function createSite(input: { name: string }): Promise<void> {
   await api('/ycode/api/sites', { method: 'POST', body: JSON.stringify(input) });
+  await refreshAndReload();
+}
+
+/** Delete the site; the account is then on another of its sites, or on the site list. */
+export async function deleteSite(tenantId: string, name: string): Promise<void> {
+  await api(`/ycode/api/sites/${tenantId}`, { method: 'DELETE', body: JSON.stringify({ name }) });
   await refreshAndReload();
 }
 

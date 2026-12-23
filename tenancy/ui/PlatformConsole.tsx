@@ -17,9 +17,10 @@ interface TenantRow {
   id: string;
   slug: string;
   name: string;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'deleted';
   created_at: string;
-  settings: { site_url?: string };
+  settings: { site_url?: string; deleted_at?: string };
+  uptime?: { up: boolean; reason: string | null; down_since: string | null; checked_at: string } | null;
   agency_id?: string | null;
   owners?: string[];
 }
@@ -136,6 +137,10 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
     }
   };
 
+  const lastCheck = useMemo(
+    () => tenants?.map((t) => t.uptime?.checked_at ?? '').sort().at(-1) || null,
+    [tenants],
+  );
   const activeCount = useMemo(() => tenants?.filter((t) => t.status === 'active').length ?? 0, [tenants]);
 
   return (
@@ -228,6 +233,14 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
             {tenants && <span className="text-xs text-white/40">{tenants.length} ügyfél · {activeCount} aktív</span>}
           </div>
 
+          {tenants && (
+            <p className="text-xs text-white/40">
+              {lastCheck
+                ? `Leállásfigyelés: utolsó ellenőrzés ${new Date(lastCheck).toLocaleString('hu-HU')}`
+                : 'Leállásfigyelés: még nem futott. Beállítás: cloudflare/sites-worker/README.md'}
+            </p>
+          )}
+
           {loadError && <div className="text-sm text-red-400">{loadError}</div>}
           {!tenants && !loadError && <Spinner />}
           {tenants && tenants.length === 0 && (
@@ -300,16 +313,28 @@ export default function PlatformConsole({ adminEmail, hasWorkspace }: { adminEma
                         </select>
                       </td>
                       <td className="px-4 py-3">
-                        {t.status === 'active'
-                          ? <Badge variant="green">Aktív</Badge>
-                          : <Badge variant="secondary">Felfüggesztve</Badge>}
+                        {t.status === 'active' && (t.uptime && !t.uptime.up
+                          ? <Badge variant="destructive" title={t.uptime.reason ?? undefined}>Leállt</Badge>
+                          : <Badge variant="green">Aktív</Badge>)}
+                        {t.status === 'suspended' && <Badge variant="secondary">Felfüggesztve</Badge>}
+                        {t.status === 'deleted' && <Badge variant="secondary">Törölve</Badge>}
+                        {t.status === 'active' && t.uptime && !t.uptime.up && (
+                          <div className="mt-1 text-xs text-white/40">{t.uptime.reason}</div>
+                        )}
+                        {t.status === 'deleted' && t.settings?.deleted_at && (
+                          <div className="mt-1 text-xs text-white/40">{new Date(t.settings.deleted_at).toLocaleDateString('hu-HU')}</div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Button
                           variant="ghost" disabled={busyId === t.id}
-                          onClick={() => patch(t.id, { status: t.status === 'active' ? 'suspended' : 'active' })}
+                          onClick={() => {
+                            const suspend = t.status === 'active';
+                            if (suspend && !window.confirm(`Felfüggeszted ezt az oldalt: ${t.name}? Azonnal lekerül a netről, és senki sem tudja szerkeszteni.`)) return;
+                            patch(t.id, { status: suspend ? 'suspended' : 'active' });
+                          }}
                         >
-                          {t.status === 'active' ? 'Felfüggesztés' : 'Újraaktiválás'}
+                          {t.status === 'active' ? 'Felfüggesztés' : t.status === 'deleted' ? 'Visszaállítás' : 'Újraaktiválás'}
                         </Button>
                       </td>
                     </tr>

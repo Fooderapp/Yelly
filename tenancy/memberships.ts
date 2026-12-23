@@ -79,7 +79,7 @@ export interface AccountPlan {
 /**
  * The plan of someone who is not in an agency (null for agency staff, whose
  * sites count toward the agency). Only sites they own outside an agency
- * count. Creating is refused to
+ * count, and deleted ones don't. Creating is refused to
  *   - accounts nobody invited: a bare sign-up has no site and no limit set
  *   - owners of a suspended site, or a suspension could be walked around
  */
@@ -89,7 +89,7 @@ export function accountPlan(
 ): AccountPlan | null {
   if (agencyOf(meta)) return null;
   const roles = siteRoles(meta);
-  const own = tenants.filter((t) => roles[t.id] === 'owner' && !t.agency_id);
+  const own = tenants.filter((t) => roles[t.id] === 'owner' && !t.agency_id && t.status !== 'deleted');
   const custom = isSiteLimit(meta?.site_limit) ? meta.site_limit : null;
   const limit = custom ?? DEFAULT_SITE_LIMIT;
   const blocked = own.some((t) => t.status !== 'active') ? 'suspended'

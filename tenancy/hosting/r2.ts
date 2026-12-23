@@ -6,7 +6,9 @@
  *   sites/<tenantId>/<path>          the site's files (index.html, a/..., ...)
  *   sites/<tenantId>/_manifest.json  keys of the last publish, to remove stale files
  *   hosts/<hostname>                 {"tenantId": "...", "redirectTo"?: "www.example.hu"}:
- *                                    which site a hostname serves, or where it redirects
+ *                                    which site a hostname serves, or where it redirects;
+ *                                    {"suspended": true} while the site is offline (availability.ts)
+ *   versions/<tenantId>/...          earlier publishes (versions.ts)
  */
 
 import type { S3Client } from '@aws-sdk/client-s3';

@@ -41,10 +41,15 @@ Later, list_domains checks again. A domain works only once its status is
 its address: show the person what the first call lists, and make the second
 call only after they clearly say yes.`;
 
+export interface SiteContext {
+  tenantId: string;
+  siteName: string;
+  access: 'manage' | 'role' | 'one-site';
+}
+
 /** What the tools need from outside, so they can be tested without a server. */
 export interface DomainToolDeps {
-  /** The selected site and whether this person may change its domains. */
-  context(): Promise<{ tenantId: string; siteName: string; access: 'manage' | 'role' | 'one-site' }>;
+  context(): Promise<SiteContext>;
   secret(): Promise<string | null>;
   list(tenantId: string): Promise<DomainsOverview>;
   add(tenantId: string, hostname: string): Promise<DomainsOverview>;
@@ -53,26 +58,29 @@ export interface DomainToolDeps {
   remove(tenantId: string, id: string): Promise<DomainsOverview>;
 }
 
-const defaultDeps: DomainToolDeps = {
-  async context() {
-    const tenantId = await getTenantIdFromHeaders();
-    const client = await getPlatformSupabaseAdmin();
-    if (!tenantId || !client) throw new PlatformError('No site selected. Call list_sites, then select_site.');
-    const { data: tenant } = await client.from('tenants').select('name').eq('id', tenantId).maybeSingle();
-    if (!tenant) throw new PlatformError('Site not found', 404);
+/** The selected site and whether this person may manage its domains and versions. */
+export async function siteContext(): Promise<SiteContext> {
+  const tenantId = await getTenantIdFromHeaders();
+  const client = await getPlatformSupabaseAdmin();
+  if (!tenantId || !client) throw new PlatformError('No site selected. Call list_sites, then select_site.');
+  const { data: tenant } = await client.from('tenants').select('name').eq('id', tenantId).maybeSingle();
+  if (!tenant) throw new PlatformError('Site not found', 404);
 
-    const tokenId = (await headers()).get(ACCOUNT_TOKEN_HEADER);
-    let access: 'manage' | 'role' | 'one-site' = 'one-site';
-    if (tokenId) {
-      access = 'role';
-      const { data: token } = await client.from('yelly_account_tokens')
-        .select('user_id').eq('id', tokenId).is('revoked_at', null).maybeSingle();
-      const { data } = token ? await client.auth.admin.getUserById(token.user_id) : { data: null };
-      const role = data?.user ? await accessTo(client, data.user, tenantId) : null;
-      if (role && canManageDomains(role)) access = 'manage';
-    }
-    return { tenantId, siteName: tenant.name as string, access };
-  },
+  const tokenId = (await headers()).get(ACCOUNT_TOKEN_HEADER);
+  let access: 'manage' | 'role' | 'one-site' = 'one-site';
+  if (tokenId) {
+    access = 'role';
+    const { data: token } = await client.from('yelly_account_tokens')
+      .select('user_id').eq('id', tokenId).is('revoked_at', null).maybeSingle();
+    const { data } = token ? await client.auth.admin.getUserById(token.user_id) : { data: null };
+    const role = data?.user ? await accessTo(client, data.user, tenantId) : null;
+    if (role && canManageDomains(role)) access = 'manage';
+  }
+  return { tenantId, siteName: tenant.name as string, access };
+}
+
+const defaultDeps: DomainToolDeps = {
+  context: siteContext,
   async secret() {
     const config = await getSupabaseConfig().catch(() => null);
     return previewSecret(process.env, config?.serviceRoleKey ?? null);

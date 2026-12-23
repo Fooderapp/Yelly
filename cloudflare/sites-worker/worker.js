@@ -1,16 +1,20 @@
-/* global Request, Response, Headers, URL */
+/* global Request, Response, Headers, URL, fetch */
 /**
  * Yelly sites Worker: serves every published site from one R2 bucket.
  *
  *   hosts/<hostname>          {"tenantId": "...", "redirectTo"?: "www.example.hu"}
  *                             which site a hostname serves, or where it redirects
- *                             (a customer's root domain → its www address)
+ *                             (a customer's root domain → its www address);
+ *                             {"suspended": true} while the site is offline
  *   sites/<tenantId>/<path>   the site's files, written by the builder's Publish
  *
  *   assets/<tenantId>/<path>  files uploaded in the builder, served on the files
  *                             host: https://files.<sites domain>/<tenantId>/<path>
  *
  * Clean URLs: /about serves sites/<id>/about/index.html.
+ *
+ * Its cron trigger starts the builder's uptime check (variables APP_URL, the
+ * builder's address, and CRON_SECRET, the same as in Vercel).
  */
 
 import { candidates } from './paths.js';
@@ -26,7 +30,8 @@ async function siteFor(env, host) {
   if (obj) {
     try {
       const value = await obj.json();
-      if (value.tenantId) site = { tenantId: value.tenantId, redirectTo: value.redirectTo ?? null };
+      if (value.suspended) site = { suspended: true };
+      else if (value.tenantId) site = { tenantId: value.tenantId, redirectTo: value.redirectTo ?? null };
     } catch {
       site = null;
     }
@@ -78,7 +83,26 @@ function notFoundPage(message) {
   );
 }
 
+function unavailablePage() {
+  return new Response(
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+    '<title>Az oldal jelenleg nem elérhető</title><body style="font-family:system-ui;display:grid;place-items:center;min-height:90vh;color:#444;text-align:center">' +
+    '<div><p>Ez az oldal jelenleg nem elérhető.</p><p lang="en">This site is currently unavailable.</p></div></body>',
+    { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '86400' } },
+  );
+}
+
 export default {
+  async scheduled(_event, env) {
+    if (!env.APP_URL || !env.CRON_SECRET) return;
+    const res = await fetch(`${env.APP_URL.replace(/\/+$/, '')}/api/cron/uptime`, {
+      headers: { authorization: `Bearer ${env.CRON_SECRET}` },
+      // A redirect to another host would drop the secret: APP_URL must be the final address.
+      redirect: 'manual',
+    });
+    if (res.status !== 200) throw new Error(`Uptime check answered ${res.status}`);
+  },
+
   async fetch(request, env) {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
@@ -90,6 +114,7 @@ export default {
 
     const site = await siteFor(env, host);
     if (!site) return notFoundPage('This site has not been published yet.');
+    if (site.suspended) return unavailablePage();
     if (site.redirectTo && /^[a-z0-9.-]+$/.test(site.redirectTo) && site.redirectTo !== host) {
       return Response.redirect(`https://${site.redirectTo}${url.pathname}${url.search}`, 301);
     }

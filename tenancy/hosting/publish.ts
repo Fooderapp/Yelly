@@ -16,6 +16,8 @@ import { resolveAppOrigin, withFormRuntime } from '../forms/runtime';
 import { getPlatformSupabaseAdmin, getTenantSupabaseAdmin, runWithTenantId } from '../supabase-server';
 import { isTenantId } from '../tenant-id';
 import { createR2SiteWriter, defaultSiteHost, getHostingConfig, mapHost } from './r2';
+import { createR2Store } from './store';
+import { saveVersion } from './versions';
 
 export interface SiteInfo {
   /** Hosting is configured on this deployment. */
@@ -26,11 +28,13 @@ export interface SiteInfo {
   defaultUrl: string | null;
 }
 
-async function readTenant(tenantId: string): Promise<{ slug: string; settings: { site_url?: string } } | null> {
+interface TenantInfo { slug: string; status: string; settings: { site_url?: string } }
+
+async function readTenant(tenantId: string): Promise<TenantInfo | null> {
   const client = await getPlatformSupabaseAdmin();
   if (!client) return null;
-  const { data } = await client.from('tenants').select('slug, settings').eq('id', tenantId).maybeSingle();
-  return data as { slug: string; settings: { site_url?: string } } | null;
+  const { data } = await client.from('tenants').select('slug, status, settings').eq('id', tenantId).maybeSingle();
+  return data as TenantInfo | null;
 }
 
 export async function getSiteInfo(tenantId: string): Promise<SiteInfo> {
@@ -62,6 +66,7 @@ export async function publishTenantSite(tenantId: string, jobId: string = random
 
   const tenant = await readTenant(tenantId);
   if (!tenant) throw new Error('Tenant not found');
+  if (tenant.status !== 'active') throw new Error('This site is not active');
 
   // Pages with a form get the script that sends it to this builder.
   const appOrigin = resolveAppOrigin(await requestHost());
@@ -70,11 +75,22 @@ export async function publishTenantSite(tenantId: string, jobId: string = random
 
   const job = await runWithTenantId(tenantId, () =>
     exportSite(jobId, {
-      writers: [{ ...writer, flush: (files) => writer.flush(appOrigin ? withFormRuntime(files, appOrigin) : files) }],
+      writers: [{
+        ...writer,
+        async flush(files) {
+          const live = appOrigin ? withFormRuntime(files, appOrigin) : files;
+          const written = await writer.flush(live);
+          // The site is live already: without a saved version it only can't be restored later.
+          await createR2Store(config).then((store) => saveVersion(store, tenantId, live))
+            .catch((error) => console.error('[yelly hosting] version not saved:', error));
+          return written;
+        },
+      }],
     }),
   );
 
-  if (job.status === 'completed') {
+  // Suspended or deleted while the export ran: leave it offline.
+  if (job.status === 'completed' && (await readTenant(tenantId))?.status === 'active') {
     await mapHost(config, defaultSiteHost(tenant.slug, config), tenantId);
     // Connected domains too, so a publish also repairs their mapping.
     const client = await getTenantSupabaseAdmin(tenantId);
