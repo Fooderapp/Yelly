@@ -89,6 +89,13 @@ accept these tokens only for the site the proxy picked.
 `list_sites`, `select_site`, `show_site`; upstream's `publish` is wrapped so
 publishing from an AI also exports to Yelly hosting and reports the live URL.
 
+**Domains** (`tenancy/connector/domain-tools.ts`): `list_domains`,
+`add_domain`, `set_primary_domain`, `remove_domain`, on the same code as
+Settings → Domains. Changes need an account connector whose person is an owner
+or admin of the site, checked on every call; one-site connections can only
+list. `remove_domain` takes two calls: the first only returns what would be
+disconnected and a signed code (site + domains + 10 min), the second needs it.
+
 **MCP Apps views** (`tenancy/connector/app-views.ts`): `list_sites` shows a
 site picker, `show_site` a site card (live preview in a frame, pages,
 unpublished changes, Publish, Open in editor → `/ycode?site=<id>`, which the

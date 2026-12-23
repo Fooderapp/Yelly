@@ -15,7 +15,7 @@
  * writes happen in scope-client.ts (member management) and sites.ts.
  */
 
-import { ALL_ROLES, type UserRole } from '@/lib/roles';
+import { ALL_ROLES, hasMinRole, type UserRole } from '@/lib/roles';
 
 import { isTenantId } from './tenant-id';
 
@@ -23,6 +23,12 @@ export type Meta = Record<string, unknown>;
 export type AgencyRole = 'owner' | 'admin' | 'member';
 
 const isRole = (value: unknown): value is UserRole => ALL_ROLES.includes(value as UserRole);
+
+/**
+ * Owners and admins manage a site's domains. (Upstream's canManageSettings
+ * also lets designers in.)
+ */
+export const canManageDomains = (role: UserRole): boolean => hasMinRole(role, 'admin');
 
 /** Every explicit site membership, including a legacy single one. */
 export function siteRoles(meta: Meta | null | undefined): Record<string, UserRole> {

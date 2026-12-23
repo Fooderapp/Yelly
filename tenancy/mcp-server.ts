@@ -6,6 +6,7 @@
 
 import * as base from '../lib/mcp/server';
 import { COMMENTS_INSTRUCTIONS, registerCommentTools } from './comments/mcp-tools';
+import { DOMAIN_INSTRUCTIONS, registerDomainTools } from './connector/domain-tools';
 import { CONNECTOR_INSTRUCTIONS, registerConnectorTools } from './connector/mcp-tools';
 
 export * from '../lib/mcp/server';
@@ -16,6 +17,7 @@ export function createMcpServer(options: base.CreateMcpServerOptions = {}) {
     extraTools: (server) => {
       registerCommentTools(server);
       registerConnectorTools(server);
+      registerDomainTools(server);
       options.extraTools?.(server);
     },
     extraInstructions: [COMMENTS_INSTRUCTIONS, options.extraInstructions].filter(Boolean).join('\n\n'),
@@ -23,6 +25,6 @@ export function createMcpServer(options: base.CreateMcpServerOptions = {}) {
   // Clients cut long instructions short, and upstream's design guide is long:
   // the site card rules go first so they are always read.
   const inner = (server as unknown as { server?: { _instructions?: string } }).server;
-  if (inner) inner._instructions = `${CONNECTOR_INSTRUCTIONS.trim()}\n\n${inner._instructions ?? ''}`;
+  if (inner) inner._instructions = `${CONNECTOR_INSTRUCTIONS.trim()}\n\n${DOMAIN_INSTRUCTIONS.trim()}\n\n${inner._instructions ?? ''}`;
   return server;
 }
